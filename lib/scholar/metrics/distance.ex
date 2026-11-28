@@ -464,17 +464,15 @@ defmodule Scholar.Metrics.Distance do
       |> Nx.sum(axes: opts[:axes], keep_axes: true)
       |> Nx.sqrt()
 
+    # The norms below are replaced by one, so the zero checks come first
+    x_zero? = Nx.squeeze(norm_x, axes: opts[:axes]) == 0.0
+    y_zero? = Nx.squeeze(norm_y, axes: opts[:axes]) == 0.0
+
     norm_x = Nx.select(norm_x > cutoff, norm_x, Nx.tensor(1.0, type: to_float_type(x)))
     normalized_x = x / norm_x
 
     norm_y = Nx.select(norm_y > cutoff, norm_y, Nx.tensor(1.0, type: to_float_type(y)))
     normalized_y = y / norm_y
-
-    norm_x = Nx.squeeze(norm_x, axes: opts[:axes])
-    norm_y = Nx.squeeze(norm_y, axes: opts[:axes])
-
-    x_zero? = norm_x == 0.0
-    y_zero? = norm_y == 0.0
 
     both_zero? = x_zero? and y_zero?
     one_zero? = Nx.logical_xor(x_zero?, y_zero?)

@@ -105,4 +105,14 @@ defmodule Scholar.Cluster.AffinityPropagationTest do
     preds = AffinityPropagation.predict(model, x_test())
     assert preds == Nx.tensor([2, 9, 2, 34, 34, 34, 9, 9, 34, 9])
   end
+
+  test "prune raises when no cluster was found" do
+    model = AffinityPropagation.fit(x(), key: key(), preference: :median, iterations: 1)
+    assert model.num_clusters == Nx.u32(0)
+
+    assert_raise ArgumentError,
+                 "expected the model to have at least one cluster, got 0. " <>
+                   "The algorithm did not converge, try increasing :iterations",
+                 fn -> AffinityPropagation.prune(model) end
+  end
 end

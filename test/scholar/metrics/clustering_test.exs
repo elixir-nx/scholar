@@ -103,4 +103,20 @@ defmodule Scholar.Metrics.ClusteringTest do
 
     assert_all_close(Clustering.silhouette_samples(x(), y_one(), num_clusters: 5), expected)
   end
+
+  test "silhouette_samples test with an empty cluster" do
+    x = Nx.tensor([[0, 0], [1, 0], [1, 1], [3, 3], [4, 4.5]])
+    labels = Nx.tensor([0, 0, 0, 1, 1])
+    expected = Nx.tensor([0.76477534, 0.7781199, 0.67543036, 0.4934419, 0.66279924])
+
+    assert_all_close(Clustering.silhouette_samples(x, labels, num_clusters: 4), expected)
+  end
+
+  test "silhouette_score test with an empty cluster" do
+    x = Nx.tensor([[0, 0], [1, 0], [1, 1], [3, 3], [4, 4.5]])
+    labels = Nx.tensor([0, 0, 0, 1, 1])
+    expected = Nx.tensor(0.67491335)
+
+    assert_all_close(Clustering.silhouette_score(x, labels, num_clusters: 4), expected)
+  end
 end

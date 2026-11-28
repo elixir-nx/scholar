@@ -252,7 +252,8 @@ defmodule Scholar.Cluster.AffinityPropagation do
   @doc """
   Optionally prune clusters, indices, and labels to only valid entries.
 
-  It returns an updated and pruned model.
+  It returns an updated and pruned model. It raises if the model
+  has no clusters, as there would be nothing left to return.
 
   ## Examples
 
@@ -292,6 +293,13 @@ defmodule Scholar.Cluster.AffinityPropagation do
       end)
 
     mapping = Map.new(mapping)
+
+    # Nx has no zero-sized tensors, so there is nothing to prune down to
+    if indices == [] do
+      raise ArgumentError,
+            "expected the model to have at least one cluster, got 0. " <>
+              "The algorithm did not converge, try increasing :iterations"
+    end
 
     cluster_centers_indices =
       Nx.tensor(Enum.reverse(indices), type: Nx.type(cluster_centers_indices))

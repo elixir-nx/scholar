@@ -61,6 +61,27 @@ defmodule Scholar.Metrics.DistanceTest do
     assert_all_close(Distance.cosine(x(), y()), Nx.tensor(0.7650632810164779))
   end
 
+  test "cosine of two zero vectors" do
+    zero = Nx.tensor([0.0, 0.0, 0.0])
+
+    assert_all_close(Distance.cosine(zero, zero), Nx.tensor(0.0))
+  end
+
+  test "cosine with one zero vector" do
+    zero = Nx.tensor([0.0, 0.0, 0.0])
+
+    assert_all_close(Distance.cosine(zero, Nx.tensor([1.0, 2.0, 3.0])), Nx.tensor(1.0))
+    assert_all_close(Distance.cosine(Nx.tensor([1.0, 2.0, 3.0]), zero), Nx.tensor(1.0))
+  end
+
+  test "cosine with zero vectors along an axis" do
+    x = Nx.tensor([[1, 2, 3], [0, 0, 0], [5, 2, 4]])
+    y = Nx.tensor([[1, 5, 2], [0, 0, 0], [0, 0, 0]])
+    expected = Nx.tensor([0.17048502, 0.0, 1.0])
+
+    assert_all_close(Distance.cosine(x, y, axes: [1]), expected)
+  end
+
   test "hamming matches scipy" do
     assert Distance.hamming(Nx.tensor([1, 0, 0]), Nx.tensor([0, 1, 0])) ==
              Nx.tensor(0.6666666865348816)
