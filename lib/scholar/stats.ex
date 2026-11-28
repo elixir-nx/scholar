@@ -114,10 +114,12 @@ defmodule Scholar.Stats do
     m3 = moment(tensor, 3, axes: opts[:axes], keep_axes: opts[:keep_axes])
     m2_mod = m2 ** (3 / 2)
 
-    if opts[:bias] do
-      m3 / m2_mod
-    else
-      m3 / m2_mod * Nx.sqrt(num_samples * (num_samples - 1)) / (num_samples - 2)
+    cond do
+      opts[:bias] or num_samples <= 2 ->
+        m3 / m2_mod
+
+      true ->
+        m3 / m2_mod * Nx.sqrt(num_samples * (num_samples - 1)) / (num_samples - 2)
     end
   end
 
@@ -155,7 +157,7 @@ defmodule Scholar.Stats do
 
     vals =
       cond do
-        opts[:bias] or num_samples < 3 ->
+        opts[:bias] or num_samples <= 3 ->
           vals
 
         true ->

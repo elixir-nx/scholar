@@ -74,6 +74,15 @@ defmodule Scholar.StatsTest do
       expected_skew = Nx.tensor([1.73205081, 1.45786297, 1.59709699, -1.15206964])
       assert_all_close(Stats.skew(x(), axes: [1], bias: false), expected_skew)
     end
+
+    test "two samples and bias set to false" do
+      expected_skew = Nx.tensor([0.0, 0.0, 0.0])
+
+      assert_all_close(
+        Stats.skew(Nx.tensor([[3, 5, 3], [2, 6, 1]]), bias: false),
+        expected_skew
+      )
+    end
   end
 
   describe "kurtosis" do
@@ -117,6 +126,27 @@ defmodule Scholar.StatsTest do
 
       assert_all_close(
         Stats.kurtosis(x(), axes: nil, bias: false, variant: :pearson),
+        expected_kurtosis
+      )
+    end
+
+    test "three samples and bias set to false" do
+      expected_kurtosis = Nx.tensor([-1.5, -1.5, -1.5])
+
+      assert_all_close(
+        Stats.kurtosis(Nx.tensor([[3, 5, 3], [2, 6, 1], [9, 3, 2]]), bias: false),
+        expected_kurtosis
+      )
+    end
+
+    test "three samples and bias set to false and variant set to pearson" do
+      expected_kurtosis = Nx.tensor([1.5, 1.5, 1.5])
+
+      assert_all_close(
+        Stats.kurtosis(Nx.tensor([[3, 5, 3], [2, 6, 1], [9, 3, 2]]),
+          bias: false,
+          variant: :pearson
+        ),
         expected_kurtosis
       )
     end

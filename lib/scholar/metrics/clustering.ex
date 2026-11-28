@@ -111,8 +111,10 @@ defmodule Scholar.Metrics.Clustering do
       |> Nx.take_along_axis(Nx.reshape(labels, {num_samples, 1}), axis: 1)
       |> Nx.squeeze(axes: [1])
 
+    # Empty clusters have a zero size, so their mean distance is not a number
     outer_dist =
       membership_mask
+      |> Nx.logical_or(cluster_size == 0)
       |> Nx.select(inf, mean_dist_in_cluster)
       |> Nx.reduce_min(axes: [1])
 
