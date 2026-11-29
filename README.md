@@ -21,7 +21,7 @@ Add to your `mix.exs`:
 ```elixir
 def deps do
   [
-    {:scholar, "~> 0.3.0"}
+    {:scholar, "~> 0.5.0"}
   ]
 end
 ```
@@ -32,7 +32,7 @@ such as EXLA:
 ```elixir
 def deps do
   [
-    {:scholar, "~> 0.3.0"},
+    {:scholar, "~> 0.5.0"},
     {:exla, ">= 0.0.0"}
   ]
 end
@@ -62,7 +62,7 @@ To use Scholar inside code notebooks, run:
 
 ```elixir
 Mix.install([
-  {:scholar, "~> 0.3.0"},
+  {:scholar, "~> 0.5.0"},
   {:exla, ">= 0.0.0"}
 ])
 

@@ -1,0 +1,828 @@
+# Scholar cheatsheet
+
+A quick reference into Scholar, grouped by area. Every model follows the
+same shape: `fit` receives the data and the options and returns a struct,
+and every other function receives that struct as its first argument.
+Inputs are `Nx` tensors and the results are tensors as well.
+
+## Models
+{: .col-2}
+
+### Fit and predict
+
+```elixir
+iex> alias Scholar.Linear.LinearRegression
+iex> x = Nx.tensor([[1], [2], [3]])
+iex> y = Nx.tensor([2.0, 4.0, 6.0])
+iex> model = LinearRegression.fit(x, y)
+iex> LinearRegression.predict(model, Nx.tensor([[4]]))
+#Nx.Tensor<
+  f32[1]
+  [8.0]
+>
+```
+
+### Fitted values
+
+The struct fields hold what was learned:
+
+```elixir
+iex> alias Scholar.Linear.LinearRegression
+iex> x = Nx.tensor([[1], [2], [3]])
+iex> y = Nx.tensor([2.0, 4.0, 6.0])
+iex> model = LinearRegression.fit(x, y)
+iex> model.coefficients
+#Nx.Tensor<
+  f32[1]
+  [1.9999999]
+>
+```
+
+### Options
+
+Hyperparameters are keyword options given to `fit`:
+
+```elixir
+iex> alias Scholar.Linear.RidgeRegression
+iex> x = Nx.tensor([[1], [2], [3]])
+iex> y = Nx.tensor([2.0, 4.0, 6.0])
+iex> model = RidgeRegression.fit(x, y, alpha: 1.0)
+iex> model.coefficients
+#Nx.Tensor<
+  f32[1]
+  [1.3333334]
+>
+```
+
+### Randomness
+
+Algorithms that use random numbers take a `:key`, so the same key
+always gives the same result:
+
+```elixir
+iex> alias Scholar.Cluster.KMeans
+iex> x = Nx.tensor([[1, 2], [1, 4], [1, 0], [10, 2], [10, 4], [10, 0]])
+iex> key = Nx.Random.key(0)
+iex> model = KMeans.fit(x, num_clusters: 2, key: key)
+iex> model.labels
+#Nx.Tensor<
+  s32[6]
+  [1, 1, 1, 0, 0, 0]
+>
+```
+
+### Compilation
+
+Functions are numerical definitions, so they can be compiled with
+`Nx.Defn.jit/2`:
+
+```elixir
+iex> alias Scholar.Linear.LinearRegression
+iex> x = Nx.tensor([[1], [2], [3]])
+iex> y = Nx.tensor([2.0, 4.0, 6.0])
+iex> fit = Nx.Defn.jit(&LinearRegression.fit/2)
+iex> model = fit.(x, y)
+iex> LinearRegression.predict(model, Nx.tensor([[4]]))
+#Nx.Tensor<
+  f32[1]
+  [8.0]
+>
+```
+
+## Linear models
+{: .col-2}
+
+### [`LinearRegression`](`Scholar.Linear.LinearRegression`)
+
+```elixir
+iex> alias Scholar.Linear.LinearRegression
+iex> x = Nx.tensor([[1], [2], [3], [4]])
+iex> y = Nx.tensor([3.1, 4.9, 7.2, 8.8])
+iex> model = LinearRegression.fit(x, y)
+iex> LinearRegression.predict(model, Nx.tensor([[5]]))
+#Nx.Tensor<
+  f32[1]
+  [10.85]
+>
+```
+
+### [`RidgeRegression`](`Scholar.Linear.RidgeRegression`)
+
+```elixir
+iex> alias Scholar.Linear.RidgeRegression
+iex> x = Nx.tensor([[1], [2], [3], [4]])
+iex> y = Nx.tensor([3.1, 4.9, 7.2, 8.8])
+iex> model = RidgeRegression.fit(x, y, alpha: 0.5)
+iex> RidgeRegression.predict(model, Nx.tensor([[5]]))
+#Nx.Tensor<
+  f32[1]
+  [10.40909]
+>
+```
+
+### [`Lasso`](`Scholar.Linear.Lasso`)
+
+```elixir
+iex> alias Scholar.Linear.Lasso
+iex> x = Nx.tensor([[1], [2], [3], [4]])
+iex> y = Nx.tensor([3.1, 4.9, 7.2, 8.8])
+iex> model = Lasso.fit(x, y, alpha: 0.1)
+iex> Lasso.predict(model, Nx.tensor([[5]]))
+#Nx.Tensor<
+  f32[1]
+  [10.650001]
+>
+```
+
+### [`PolynomialRegression`](`Scholar.Linear.PolynomialRegression`)
+
+```elixir
+iex> alias Scholar.Linear.PolynomialRegression
+iex> x = Nx.tensor([[1], [2], [3], [4]])
+iex> y = Nx.tensor([1.0, 4.0, 9.0, 16.0])
+iex> model = PolynomialRegression.fit(x, y, degree: 2)
+iex> PolynomialRegression.predict(model, Nx.tensor([[5]]))
+#Nx.Tensor<
+  f32[1]
+  [25.000004]
+>
+```
+
+### [`IsotonicRegression`](`Scholar.Linear.IsotonicRegression`)
+
+```elixir
+iex> alias Scholar.Linear.IsotonicRegression
+iex> x = Nx.tensor([1, 2, 3, 4, 5])
+iex> y = Nx.tensor([1.0, 3.0, 2.0, 4.0, 5.0])
+iex> model = IsotonicRegression.fit(x, y)
+iex> model = IsotonicRegression.preprocess(model)
+iex> IsotonicRegression.predict(model, Nx.tensor([2, 3]))
+#Nx.Tensor<
+  f32[2]
+  [2.5, 2.5]
+>
+```
+
+### [`LogisticRegression`](`Scholar.Linear.LogisticRegression`)
+
+```elixir
+iex> alias Scholar.Linear.LogisticRegression
+iex> x = Nx.tensor([[1, 2], [2, 1], [2, 3], [8, 9], [9, 8], [9, 10]])
+iex> y = Nx.tensor([0, 0, 0, 1, 1, 1])
+iex> model = LogisticRegression.fit(x, y, num_classes: 2)
+iex> LogisticRegression.predict(model, Nx.tensor([[1, 1], [10, 10]]))
+#Nx.Tensor<
+  s32[2]
+  [0, 1]
+>
+```
+
+## Probabilistic classifiers
+{: .col-2}
+
+### [`NaiveBayes.Gaussian`](`Scholar.NaiveBayes.Gaussian`)
+
+```elixir
+iex> alias Scholar.NaiveBayes.Gaussian
+iex> x = Nx.tensor([[1, 2], [2, 1], [2, 3], [8, 9], [9, 8], [9, 10]])
+iex> y = Nx.tensor([0, 0, 0, 1, 1, 1])
+iex> model = Gaussian.fit(x, y, num_classes: 2)
+iex> Gaussian.predict(model, Nx.tensor([[1, 1], [10, 10]]))
+#Nx.Tensor<
+  s32[2]
+  [0, 1]
+>
+```
+
+### [`NaiveBayes.Multinomial`](`Scholar.NaiveBayes.Multinomial`)
+
+For counts, such as word frequencies:
+
+```elixir
+iex> alias Scholar.NaiveBayes.Multinomial
+iex> x = Nx.tensor([[3, 0, 1], [2, 0, 0], [0, 4, 1], [0, 3, 2]])
+iex> y = Nx.tensor([0, 0, 1, 1])
+iex> model = Multinomial.fit(x, y, num_classes: 2)
+iex> Multinomial.predict(model, Nx.tensor([[4, 1, 0], [0, 5, 1]]))
+#Nx.Tensor<
+  s32[2]
+  [0, 1]
+>
+```
+
+### [`DiscriminantAnalysis.Linear`](`Scholar.DiscriminantAnalysis.Linear`)
+
+```elixir
+iex> alias Scholar.DiscriminantAnalysis.Linear
+iex> x = Nx.tensor([[1, 2], [2, 1], [2, 3], [8, 9], [9, 8], [9, 10]])
+iex> y = Nx.tensor([0, 0, 0, 1, 1, 1])
+iex> model = Linear.fit(x, y, num_classes: 2)
+iex> Linear.predict(model, Nx.tensor([[1, 1], [10, 10]]))
+#Nx.Tensor<
+  s32[2]
+  [0, 1]
+>
+```
+
+### Probabilities
+
+Classifiers also have `predict_probability/2`:
+
+```elixir
+iex> alias Scholar.NaiveBayes.Gaussian
+iex> x = Nx.tensor([[1, 2], [2, 1], [2, 3], [8, 9], [9, 8], [9, 10]])
+iex> y = Nx.tensor([0, 0, 0, 1, 1, 1])
+iex> model = Gaussian.fit(x, y, num_classes: 2)
+iex> Gaussian.predict_probability(model, Nx.tensor([[5, 5]]))
+#Nx.Tensor<
+  f32[1][2]
+  [
+    [0.9999733, 2.7535714e-5]
+  ]
+>
+```
+
+## Nearest neighbors
+{: .col-2}
+
+### [`BruteKNN`](`Scholar.Neighbors.BruteKNN`)
+
+`predict/2` returns the indices of the neighbors and their distances:
+
+```elixir
+iex> alias Scholar.Neighbors.BruteKNN
+iex> x = Nx.tensor([[0, 0], [1, 0], [5, 5], [6, 5]])
+iex> model = BruteKNN.fit(x, num_neighbors: 2)
+iex> {neighbors, _distances} = BruteKNN.predict(model, Nx.tensor([[0, 1]]))
+iex> neighbors
+#Nx.Tensor<
+  u64[1][2]
+  [
+    [0, 1]
+  ]
+>
+```
+
+### [`KDTree`](`Scholar.Neighbors.KDTree`)
+
+```elixir
+iex> alias Scholar.Neighbors.KDTree
+iex> x = Nx.tensor([[0, 0], [1, 0], [5, 5], [6, 5]])
+iex> model = KDTree.fit(x, num_neighbors: 2)
+iex> {neighbors, _distances} = KDTree.predict(model, Nx.tensor([[0, 1]]))
+iex> neighbors
+#Nx.Tensor<
+  s64[1][2]
+  [
+    [0, 1]
+  ]
+>
+```
+
+### [`KNNClassifier`](`Scholar.Neighbors.KNNClassifier`)
+
+```elixir
+iex> alias Scholar.Neighbors.KNNClassifier
+iex> x = Nx.tensor([[1, 2], [2, 1], [2, 3], [8, 9], [9, 8], [9, 10]])
+iex> y = Nx.tensor([0, 0, 0, 1, 1, 1])
+iex> model = KNNClassifier.fit(x, y, num_neighbors: 3, num_classes: 2)
+iex> KNNClassifier.predict(model, Nx.tensor([[1, 1], [10, 10]]))
+#Nx.Tensor<
+  s32[2]
+  [0, 1]
+>
+```
+
+### [`KNNRegressor`](`Scholar.Neighbors.KNNRegressor`)
+
+The targets have one column per output:
+
+```elixir
+iex> alias Scholar.Neighbors.KNNRegressor
+iex> x = Nx.tensor([[1], [2], [3], [4]])
+iex> y = Nx.tensor([[1.0], [2.0], [3.0], [4.0]])
+iex> model = KNNRegressor.fit(x, y, num_neighbors: 2)
+iex> KNNRegressor.predict(model, Nx.tensor([[2.4]]))
+#Nx.Tensor<
+  f32[1][1]
+  [
+    [2.5]
+  ]
+>
+```
+
+### [`RadiusNNClassifier`](`Scholar.Neighbors.RadiusNNClassifier`)
+
+```elixir
+iex> alias Scholar.Neighbors.RadiusNNClassifier
+iex> x = Nx.tensor([[1, 2], [2, 1], [2, 3], [8, 9], [9, 8], [9, 10]])
+iex> y = Nx.tensor([0, 0, 0, 1, 1, 1])
+iex> model = RadiusNNClassifier.fit(x, y, num_classes: 2, radius: 3.0)
+iex> RadiusNNClassifier.predict(model, Nx.tensor([[1, 1], [10, 10]]))
+#Nx.Tensor<
+  s32[2]
+  [0, 1]
+>
+```
+
+## Clustering
+{: .col-2}
+
+### [`KMeans`](`Scholar.Cluster.KMeans`)
+
+```elixir
+iex> alias Scholar.Cluster.KMeans
+iex> x = Nx.tensor([[1, 2], [1, 4], [1, 0], [10, 2], [10, 4], [10, 0]])
+iex> model = KMeans.fit(x, num_clusters: 2, key: Nx.Random.key(0))
+iex> KMeans.predict(model, Nx.tensor([[0, 0], [12, 3]]))
+#Nx.Tensor<
+  s32[2]
+  [1, 0]
+>
+```
+
+### [`GaussianMixture`](`Scholar.Cluster.GaussianMixture`)
+
+```elixir
+iex> alias Scholar.Cluster.GaussianMixture
+iex> x = Nx.tensor([[1, 2], [1, 4], [1, 0], [10, 2], [10, 4], [10, 0]])
+iex> model = GaussianMixture.fit(x, num_gaussians: 2, key: Nx.Random.key(0))
+iex> GaussianMixture.predict(model, Nx.tensor([[0, 0], [12, 3]]))
+#Nx.Tensor<
+  s32[2]
+  [0, 1]
+>
+```
+
+### [`DBSCAN`](`Scholar.Cluster.DBSCAN`)
+
+Points that do not belong to any cluster are labeled `-1`:
+
+```elixir
+iex> alias Scholar.Cluster.DBSCAN
+iex> x = Nx.tensor([[1, 2], [2, 2], [2, 3], [8, 7], [8, 8], [7, 8], [25, 80]])
+iex> model = DBSCAN.fit(x, eps: 3.0, min_samples: 2)
+iex> model.labels
+#Nx.Tensor<
+  s32[7]
+  [0, 0, 0, 1, 1, 1, -1]
+>
+```
+
+### [`HDBSCAN`](`Scholar.Cluster.HDBSCAN`)
+
+```elixir
+iex> alias Scholar.Cluster.HDBSCAN
+iex> x = Nx.tensor([[1, 2], [2, 2], [2, 3], [1, 3], [8, 7], [8, 8], [7, 8], [7, 7]])
+iex> model = HDBSCAN.fit(x, min_cluster_size: 3, min_samples: 2)
+iex> model.labels
+#Nx.Tensor<
+  s32[8]
+  [0, 0, 0, 0, 1, 1, 1, 1]
+>
+```
+
+### [`Hierarchical`](`Scholar.Cluster.Hierarchical`)
+
+`fit/2` builds the whole dendrogram, and the labels come from cutting it:
+
+```elixir
+iex> alias Scholar.Cluster.Hierarchical
+iex> x = Nx.tensor([[2], [7], [9], [0], [3]])
+iex> model = Hierarchical.fit(x, linkage: :average)
+iex> Hierarchical.labels_list(model, cluster_by: [num_clusters: 2])
+[0, 1, 1, 0, 0]
+```
+
+## Decomposition
+{: .col-2}
+
+### [`PCA`](`Scholar.Decomposition.PCA`)
+
+```elixir
+iex> alias Scholar.Decomposition.PCA
+iex> x = Nx.tensor([[-1, -1], [-2, -1], [-3, -2], [1, 1], [2, 1], [3, 2]])
+iex> model = PCA.fit(x, num_components: 1)
+iex> model.explained_variance_ratio
+#Nx.Tensor<
+  f32[1]
+  [0.9924429]
+>
+```
+
+### [`PCA.transform/2`](`Scholar.Decomposition.PCA.transform/2`)
+
+```elixir
+iex> alias Scholar.Decomposition.PCA
+iex> x = Nx.tensor([[-1, -1], [-2, -1], [-3, -2], [1, 1], [2, 1], [3, 2]])
+iex> model = PCA.fit(x, num_components: 1)
+iex> PCA.transform(model, Nx.tensor([[4, 3]]))
+#Nx.Tensor<
+  f32[1][1]
+  [
+    [-4.9887094]
+  ]
+>
+```
+
+### [`TruncatedSVD`](`Scholar.Decomposition.TruncatedSVD`)
+
+```elixir
+iex> alias Scholar.Decomposition.TruncatedSVD
+iex> x = Nx.tensor([[0, 0], [1, 0], [1, 1], [3, 3], [4, 4.5]])
+iex> model = TruncatedSVD.fit(x, num_components: 1, key: Nx.Random.key(0))
+iex> model.singular_values
+#Nx.Tensor<
+  f32[1]
+  [7.5280876]
+>
+```
+
+## Preprocessing
+{: .col-2}
+
+### [`StandardScaler`](`Scholar.Preprocessing.StandardScaler`)
+
+Scalers reduce over the whole tensor by default. Use `axes: [0]` to
+scale each column on its own:
+
+```elixir
+iex> alias Scholar.Preprocessing.StandardScaler
+iex> x = Nx.tensor([[1.0, 10.0], [2.0, 20.0], [3.0, 30.0]])
+iex> scaler = StandardScaler.fit(x, axes: [0])
+iex> StandardScaler.transform(scaler, x)
+#Nx.Tensor<
+  f32[3][2]
+  [
+    [-1.2247448, -1.2247449],
+    [0.0, 0.0],
+    [1.2247448, 1.2247449]
+  ]
+>
+```
+
+### [`MinMaxScaler`](`Scholar.Preprocessing.MinMaxScaler`)
+
+```elixir
+iex> alias Scholar.Preprocessing.MinMaxScaler
+iex> x = Nx.tensor([[1.0, 10.0], [2.0, 20.0], [3.0, 30.0]])
+iex> MinMaxScaler.fit_transform(x, axes: [0])
+#Nx.Tensor<
+  f32[3][2]
+  [
+    [0.0, 0.0],
+    [0.5, 0.5],
+    [1.0, 1.0]
+  ]
+>
+```
+
+### [`Normalizer`](`Scholar.Preprocessing.Normalizer`)
+
+Like the scalers, it reduces over the whole tensor by default. Use
+`axes: [1]` to scale each row to unit norm:
+
+```elixir
+iex> alias Scholar.Preprocessing.Normalizer
+iex> x = Nx.tensor([[3.0, 4.0], [1.0, 0.0]])
+iex> Normalizer.fit_transform(x, axes: [1])
+#Nx.Tensor<
+  f32[2][2]
+  [
+    [0.6, 0.8],
+    [1.0, 0.0]
+  ]
+>
+```
+
+### [`Binarizer`](`Scholar.Preprocessing.Binarizer`)
+
+```elixir
+iex> alias Scholar.Preprocessing.Binarizer
+iex> x = Nx.tensor([[0.2, 1.5], [3.0, 0.7]])
+iex> Binarizer.fit_transform(x, threshold: 1.0)
+#Nx.Tensor<
+  u8[2][2]
+  [
+    [0, 1],
+    [1, 0]
+  ]
+>
+```
+
+### [`OrdinalEncoder`](`Scholar.Preprocessing.OrdinalEncoder`)
+
+```elixir
+iex> alias Scholar.Preprocessing.OrdinalEncoder
+iex> x = Nx.tensor([30, 10, 20, 10])
+iex> OrdinalEncoder.fit_transform(x)
+#Nx.Tensor<
+  u64[4]
+  [2, 0, 1, 0]
+>
+```
+
+### [`OneHotEncoder`](`Scholar.Preprocessing.OneHotEncoder`)
+
+```elixir
+iex> alias Scholar.Preprocessing.OneHotEncoder
+iex> x = Nx.tensor([30, 10, 20, 10])
+iex> OneHotEncoder.fit_transform(x, num_categories: 3)
+#Nx.Tensor<
+  u8[4][3]
+  [
+    [0, 0, 1],
+    [1, 0, 0],
+    [0, 1, 0],
+    [1, 0, 0]
+  ]
+>
+```
+
+### [`SimpleImputer`](`Scholar.Impute.SimpleImputer`)
+
+```elixir
+iex> alias Scholar.Impute.SimpleImputer
+iex> nan = :nan
+iex> x = Nx.tensor([[1.0, 2.0], [nan, 4.0], [3.0, nan]])
+iex> imputer = SimpleImputer.fit(x, strategy: :mean)
+iex> SimpleImputer.transform(imputer, x)
+#Nx.Tensor<
+  f32[3][2]
+  [
+    [1.0, 2.0],
+    [2.0, 4.0],
+    [3.0, 3.0]
+  ]
+>
+```
+
+## Metrics
+{: .col-2}
+
+### [`Classification.accuracy/3`](`Scholar.Metrics.Classification.accuracy/3`)
+
+```elixir
+iex> alias Scholar.Metrics.Classification
+iex> y_true = Nx.tensor([0, 1, 1, 0, 1])
+iex> y_pred = Nx.tensor([0, 1, 0, 0, 1])
+iex> Classification.accuracy(y_true, y_pred)
+#Nx.Tensor<
+  f32
+  0.8
+>
+```
+
+### [`Classification.f1_score/3`](`Scholar.Metrics.Classification.f1_score/3`)
+
+Multiclass metrics need `:num_classes`:
+
+```elixir
+iex> alias Scholar.Metrics.Classification
+iex> y_true = Nx.tensor([0, 1, 1, 0, 1])
+iex> y_pred = Nx.tensor([0, 1, 0, 0, 1])
+iex> Classification.f1_score(y_true, y_pred, num_classes: 2)
+#Nx.Tensor<
+  f32[2]
+  [0.8, 0.8]
+>
+```
+
+### [`Classification.confusion_matrix/3`](`Scholar.Metrics.Classification.confusion_matrix/3`)
+
+```elixir
+iex> alias Scholar.Metrics.Classification
+iex> y_true = Nx.tensor([0, 1, 1, 0, 1])
+iex> y_pred = Nx.tensor([0, 1, 0, 0, 1])
+iex> Classification.confusion_matrix(y_true, y_pred, num_classes: 2)
+#Nx.Tensor<
+  u32[2][2]
+  [
+    [2, 0],
+    [1, 2]
+  ]
+>
+```
+
+### [`Regression.mean_absolute_error/3`](`Scholar.Metrics.Regression.mean_absolute_error/3`)
+
+```elixir
+iex> alias Scholar.Metrics.Regression
+iex> y_true = Nx.tensor([3.0, 5.0, 2.5, 7.0])
+iex> y_pred = Nx.tensor([2.5, 5.0, 3.0, 8.0])
+iex> Regression.mean_absolute_error(y_true, y_pred)
+#Nx.Tensor<
+  f32
+  0.5
+>
+```
+
+### [`Regression.r2_score/3`](`Scholar.Metrics.Regression.r2_score/3`)
+
+```elixir
+iex> alias Scholar.Metrics.Regression
+iex> y_true = Nx.tensor([3.0, 5.0, 2.5, 7.0])
+iex> y_pred = Nx.tensor([2.5, 5.0, 3.0, 8.0])
+iex> Regression.r2_score(y_true, y_pred)
+#Nx.Tensor<
+  f32
+  0.8817734
+>
+```
+
+### [`Clustering.silhouette_score/3`](`Scholar.Metrics.Clustering.silhouette_score/3`)
+
+```elixir
+iex> alias Scholar.Metrics.Clustering
+iex> x = Nx.tensor([[1, 2], [1, 4], [1, 0], [10, 2], [10, 4], [10, 0]])
+iex> labels = Nx.tensor([0, 0, 0, 1, 1, 1])
+iex> Clustering.silhouette_score(x, labels, num_clusters: 2)
+#Nx.Tensor<
+  f32
+  0.71334773
+>
+```
+
+### [`Distance.euclidean/3`](`Scholar.Metrics.Distance.euclidean/3`)
+
+```elixir
+iex> alias Scholar.Metrics.Distance
+iex> Distance.euclidean(Nx.tensor([0.0, 0.0]), Nx.tensor([3.0, 4.0]))
+#Nx.Tensor<
+  f32
+  5.0
+>
+```
+
+### [`Distance.pairwise_euclidean/1`](`Scholar.Metrics.Distance.pairwise_euclidean/1`)
+
+```elixir
+iex> alias Scholar.Metrics.Distance
+iex> x = Nx.tensor([[0.0, 0.0], [3.0, 4.0], [6.0, 8.0]])
+iex> Distance.pairwise_euclidean(x)
+#Nx.Tensor<
+  f32[3][3]
+  [
+    [0.0, 5.0, 10.0],
+    [5.0, 0.0, 5.0],
+    [10.0, 5.0, 0.0]
+  ]
+>
+```
+
+## Model selection
+{: .col-2}
+
+### [`k_fold_split/2`](`Scholar.ModelSelection.k_fold_split/2`)
+
+Returns a stream of `{train, test}` pairs:
+
+```elixir
+iex> alias Scholar.ModelSelection
+iex> x = Nx.iota({6})
+iex> ModelSelection.k_fold_split(x, 3) |> Enum.map(fn {_train, test} -> Nx.to_list(test) end)
+[[0, 1], [2, 3], [4, 5]]
+```
+
+### [`cross_validate/4`](`Scholar.ModelSelection.cross_validate/4`)
+
+The folding function splits the data and the scoring function returns a
+list of scores for each fold:
+
+```elixir
+iex> alias Scholar.ModelSelection
+iex> alias Scholar.Linear.LinearRegression
+iex> alias Scholar.Metrics.Regression
+iex> x = Nx.tensor([[1], [2], [3], [4], [5], [6]])
+iex> y = Nx.tensor([2.0, 4.1, 5.9, 8.0, 10.1, 11.9])
+iex> folding_fun = fn t -> ModelSelection.k_fold_split(t, 3) end
+iex> scoring_fun = fn {x_train, x_test}, {y_train, y_test} ->
+...>   model = LinearRegression.fit(x_train, y_train)
+...>   y_pred = LinearRegression.predict(model, x_test)
+...>   [Regression.mean_absolute_error(y_test, y_pred)]
+...> end
+iex> ModelSelection.cross_validate(x, y, folding_fun, scoring_fun)
+#Nx.Tensor<
+  f32[1][3]
+  [
+    [0.104999065, 0.07499981, 0.09000015]
+  ]
+>
+```
+
+## Interpolation
+{: .col-2}
+
+### [`Interpolation.Linear`](`Scholar.Interpolation.Linear`)
+
+```elixir
+iex> alias Scholar.Interpolation.Linear
+iex> x = Nx.tensor([0.0, 1.0, 2.0])
+iex> y = Nx.tensor([0.0, 10.0, 0.0])
+iex> model = Linear.fit(x, y)
+iex> Linear.predict(model, Nx.tensor([0.5, 1.5]))
+#Nx.Tensor<
+  f32[2]
+  [5.0, 5.0]
+>
+```
+
+### [`CubicSpline`](`Scholar.Interpolation.CubicSpline`)
+
+```elixir
+iex> alias Scholar.Interpolation.CubicSpline
+iex> x = Nx.tensor([0.0, 1.0, 2.0, 3.0])
+iex> y = Nx.tensor([0.0, 1.0, 8.0, 27.0])
+iex> model = CubicSpline.fit(x, y)
+iex> CubicSpline.predict(model, Nx.tensor([1.5]))
+#Nx.Tensor<
+  f32[1]
+  [3.3750005]
+>
+```
+
+## Optimization
+{: .col-2}
+
+### [`GoldenSection`](`Scholar.Optimize.GoldenSection`)
+
+Scalar functions are minimized inside an interval:
+
+```elixir
+iex> alias Scholar.Optimize.GoldenSection
+iex> fun = fn x -> Nx.pow(Nx.subtract(x, 3), 2) end
+iex> result = GoldenSection.minimize(0.0, 5.0, fun)
+iex> result.x
+#Nx.Tensor<
+  f32
+  2.999998
+>
+```
+
+### [`BFGS`](`Scholar.Optimize.BFGS`)
+
+Multivariate functions start from an initial guess:
+
+```elixir
+iex> alias Scholar.Optimize.BFGS
+iex> fun = fn x -> Nx.sum(Nx.pow(Nx.subtract(x, Nx.tensor([1.0, 2.0])), 2)) end
+iex> result = BFGS.minimize(Nx.tensor([0.0, 0.0]), fun)
+iex> result.x
+#Nx.Tensor<
+  f32[2]
+  [1.0, 2.0]
+>
+```
+
+## Integration and statistics
+{: .col-2}
+
+### [`trapezoidal/3`](`Scholar.Integrate.trapezoidal/3`)
+
+```elixir
+iex> alias Scholar.Integrate
+iex> x = Nx.tensor([0.0, 1.0, 2.0, 3.0])
+iex> Integrate.trapezoidal(Nx.pow(x, 2), x)
+#Nx.Tensor<
+  f32
+  9.5
+>
+```
+
+### [`simpson/3`](`Scholar.Integrate.simpson/3`)
+
+```elixir
+iex> alias Scholar.Integrate
+iex> x = Nx.tensor([0.0, 1.0, 2.0, 3.0, 4.0])
+iex> Integrate.simpson(Nx.pow(x, 2), x)
+#Nx.Tensor<
+  f32
+  21.333334
+>
+```
+
+### [`Stats.skew/2`](`Scholar.Stats.skew/2`)
+
+```elixir
+iex> alias Scholar.Stats
+iex> Stats.skew(Nx.tensor([1.0, 2.0, 3.0, 10.0]))
+#Nx.Tensor<
+  f32
+  1.0182338
+>
+```
+
+### [`Stats.correlation_matrix/1`](`Scholar.Stats.correlation_matrix/1`)
+
+```elixir
+iex> alias Scholar.Stats
+iex> x = Nx.tensor([[1.0, 2.0], [2.0, 4.1], [3.0, 5.9]])
+iex> Stats.correlation_matrix(x)
+#Nx.Tensor<
+  f32[2][2]
+  [
+    [1.0, 0.9990153],
+    [0.9990153, 1.0]
+  ]
+>
+```
