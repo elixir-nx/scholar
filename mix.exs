@@ -66,30 +66,7 @@ defmodule Scholar.MixProject do
         "notebooks/nearest_neighbors.livemd"
       ],
       groups_for_modules: [
-        Models: [
-          Scholar.Cluster.AffinityPropagation,
-          Scholar.Cluster.DBSCAN,
-          Scholar.Cluster.GaussianMixture,
-          Scholar.Cluster.HDBSCAN,
-          Scholar.Cluster.Hierarchical,
-          Scholar.Cluster.KMeans,
-          Scholar.Cluster.MeanShift,
-          Scholar.Cluster.OPTICS,
-          Scholar.Cluster.SpectralClustering,
-          Scholar.Covariance.LedoitWolf,
-          Scholar.Covariance.ShrunkCovariance,
-          Scholar.CrossDecomposition.PLSSVD,
-          Scholar.Decomposition.KernelPCA,
-          Scholar.Decomposition.PCA,
-          Scholar.Decomposition.TruncatedSVD,
-          Scholar.DiscriminantAnalysis.Linear,
-          Scholar.DiscriminantAnalysis.Quadratic,
-          Scholar.FeatureExtraction.CountVectorizer,
-          Scholar.Integrate,
-          Scholar.Interpolation.BezierSpline,
-          Scholar.Interpolation.CubicSpline,
-          Scholar.Interpolation.Linear,
-          Scholar.Interpolation.MonotonicCubicSpline,
+        "Linear models": [
           Scholar.Linear.BayesianRidgeRegression,
           Scholar.Linear.ElasticNet,
           Scholar.Linear.IsotonicRegression,
@@ -98,15 +75,20 @@ defmodule Scholar.MixProject do
           Scholar.Linear.LogisticRegression,
           Scholar.Linear.PolynomialRegression,
           Scholar.Linear.RidgeRegression,
-          Scholar.Linear.SVM,
-          Scholar.Manifold.MDS,
-          Scholar.Manifold.Trimap,
-          Scholar.Manifold.TSNE,
+          Scholar.Linear.SVM
+        ],
+        "Naive Bayes": [
           Scholar.NaiveBayes.Bernoulli,
           Scholar.NaiveBayes.Categorical,
           Scholar.NaiveBayes.Complement,
           Scholar.NaiveBayes.Gaussian,
-          Scholar.NaiveBayes.Multinomial,
+          Scholar.NaiveBayes.Multinomial
+        ],
+        "Discriminant analysis": [
+          Scholar.DiscriminantAnalysis.Linear,
+          Scholar.DiscriminantAnalysis.Quadratic
+        ],
+        "Nearest neighbors": [
           Scholar.Neighbors.BruteKNN,
           Scholar.Neighbors.KDTree,
           Scholar.Neighbors.KNNClassifier,
@@ -115,23 +97,38 @@ defmodule Scholar.MixProject do
           Scholar.Neighbors.NNDescent,
           Scholar.Neighbors.RadiusNNClassifier,
           Scholar.Neighbors.RadiusNNRegressor,
-          Scholar.Neighbors.RandomProjectionForest,
-          Scholar.Optimize.BFGS,
-          Scholar.Optimize.Brent,
-          Scholar.Optimize.GoldenSection,
-          Scholar.Optimize.NelderMead
+          Scholar.Neighbors.RandomProjectionForest
         ],
-        Utilities: [
+        Clustering: [
+          Scholar.Cluster.AffinityPropagation,
+          Scholar.Cluster.DBSCAN,
+          Scholar.Cluster.GaussianMixture,
+          Scholar.Cluster.HDBSCAN,
+          Scholar.Cluster.Hierarchical,
+          Scholar.Cluster.KMeans,
+          Scholar.Cluster.MeanShift,
+          Scholar.Cluster.OPTICS,
+          Scholar.Cluster.SpectralClustering
+        ],
+        Decomposition: [
+          Scholar.CrossDecomposition.PLSSVD,
+          Scholar.Decomposition.KernelPCA,
+          Scholar.Decomposition.PCA,
+          Scholar.Decomposition.TruncatedSVD
+        ],
+        "Manifold learning": [
+          Scholar.Manifold.MDS,
+          Scholar.Manifold.Trimap,
+          Scholar.Manifold.TSNE
+        ],
+        Covariance: [
+          Scholar.Covariance.LedoitWolf,
+          Scholar.Covariance.ShrunkCovariance
+        ],
+        Preprocessing: [
+          Scholar.FeatureExtraction.CountVectorizer,
           Scholar.Impute.KNNImputter,
           Scholar.Impute.SimpleImputer,
-          Scholar.Metrics.Classification,
-          Scholar.Metrics.Clustering,
-          Scholar.Metrics.Distance,
-          Scholar.Metrics.Neighbors,
-          Scholar.Metrics.Ranking,
-          Scholar.Metrics.Regression,
-          Scholar.Metrics.Similarity,
-          Scholar.ModelSelection,
           Scholar.Preprocessing,
           Scholar.Preprocessing.Binarizer,
           Scholar.Preprocessing.MaxAbsScaler,
@@ -140,7 +137,34 @@ defmodule Scholar.MixProject do
           Scholar.Preprocessing.OneHotEncoder,
           Scholar.Preprocessing.OrdinalEncoder,
           Scholar.Preprocessing.RobustScaler,
-          Scholar.Preprocessing.StandardScaler,
+          Scholar.Preprocessing.StandardScaler
+        ],
+        Metrics: [
+          Scholar.Metrics.Classification,
+          Scholar.Metrics.Clustering,
+          Scholar.Metrics.Distance,
+          Scholar.Metrics.Neighbors,
+          Scholar.Metrics.Ranking,
+          Scholar.Metrics.Regression,
+          Scholar.Metrics.Similarity
+        ],
+        "Model selection": [
+          Scholar.ModelSelection
+        ],
+        Interpolation: [
+          Scholar.Interpolation.BezierSpline,
+          Scholar.Interpolation.CubicSpline,
+          Scholar.Interpolation.Linear,
+          Scholar.Interpolation.MonotonicCubicSpline
+        ],
+        Optimization: [
+          Scholar.Optimize.BFGS,
+          Scholar.Optimize.Brent,
+          Scholar.Optimize.GoldenSection,
+          Scholar.Optimize.NelderMead
+        ],
+        "Integration and statistics": [
+          Scholar.Integrate,
           Scholar.Stats
         ]
       ],
