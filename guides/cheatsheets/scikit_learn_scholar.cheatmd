@@ -1,0 +1,586 @@
+# scikit-learn -> Scholar
+
+This cheatsheet is designed to help Python developers coming from scikit-learn
+find their way around Scholar. Each entry runs the same data through both
+libraries, so the outputs can be compared side by side.
+
+## Key differences
+{: .col-2}
+
+### Models are structs
+
+scikit-learn estimators are objects that `fit` mutates. In Scholar, `fit`
+returns a struct with the fitted values, and every other function takes
+that struct as its first argument.
+
+#### scikit-learn
+```python
+>>> from sklearn.linear_model import LinearRegression
+>>> x = np.array([[1], [2], [3]])
+>>> y = np.array([2.0, 4.0, 6.0])
+>>> model = LinearRegression().fit(x, y)
+>>> model.predict(np.array([[4]]))
+array([8.])
+```
+
+#### Scholar
+```elixir
+iex> alias Scholar.Linear.LinearRegression
+iex> x = Nx.tensor([[1], [2], [3]])
+iex> y = Nx.tensor([2.0, 4.0, 6.0])
+iex> model = LinearRegression.fit(x, y)
+iex> LinearRegression.predict(model, Nx.tensor([[4]]))
+#Nx.Tensor<
+  f32[1]
+  [8.0]
+>
+```
+
+### Hyperparameters
+
+Hyperparameters are options given to `fit`, instead of arguments to a
+constructor. Fitted values are struct fields, without the trailing
+underscore.
+
+#### scikit-learn
+```python
+>>> from sklearn.linear_model import Ridge
+>>> x = np.array([[1], [2], [3]])
+>>> y = np.array([2.0, 4.0, 6.0])
+>>> Ridge(alpha=1.0).fit(x, y).coef_
+array([1.33333333])
+```
+
+#### Scholar
+```elixir
+iex> alias Scholar.Linear.RidgeRegression
+iex> x = Nx.tensor([[1], [2], [3]])
+iex> y = Nx.tensor([2.0, 4.0, 6.0])
+iex> RidgeRegression.fit(x, y, alpha: 1.0).coefficients
+#Nx.Tensor<
+  f32[1]
+  [1.3333334]
+>
+```
+
+### Classes and clusters
+
+Shapes must be known when compiling, so classifiers take `:num_classes`
+and labels must be integers from `0` to `num_classes - 1`. Encode string
+labels before fitting.
+
+#### scikit-learn
+```python
+>>> from sklearn.naive_bayes import GaussianNB
+>>> x = np.array([[1, 2], [2, 1], [6, 5], [7, 7]])
+>>> y = np.array([0, 0, 1, 1])
+>>> GaussianNB().fit(x, y).predict(np.array([[7, 6]]))
+array([1])
+```
+
+#### Scholar
+```elixir
+iex> alias Scholar.NaiveBayes.Gaussian
+iex> x = Nx.tensor([[1, 2], [2, 1], [6, 5], [7, 7]])
+iex> y = Nx.tensor([0, 0, 1, 1])
+iex> model = Gaussian.fit(x, y, num_classes: 2)
+iex> Gaussian.predict(model, Nx.tensor([[7, 6]]))
+#Nx.Tensor<
+  s32[1]
+  [1]
+>
+```
+
+### Randomness
+
+`random_state` becomes `:key`, a random key created with `Nx.Random.key/1`.
+The same key gives the same result, but Scholar and scikit-learn draw
+different random numbers from the same seed.
+
+#### scikit-learn
+```python
+>>> from sklearn.cluster import KMeans
+>>> x = np.array([[1, 2], [2, 1], [2, 3], [6, 5], [7, 7], [8, 6]])
+>>> KMeans(n_clusters=2, random_state=0).fit(x).labels_
+array([1, 1, 1, 0, 0, 0], dtype=int32)
+```
+
+#### Scholar
+```elixir
+iex> alias Scholar.Cluster.KMeans
+iex> x = Nx.tensor([[1, 2], [2, 1], [2, 3], [6, 5], [7, 7], [8, 6]])
+iex> key = Nx.Random.key(0)
+iex> KMeans.fit(x, num_clusters: 2, key: key).labels
+#Nx.Tensor<
+  s32[6]
+  [1, 1, 1, 0, 0, 0]
+>
+```
+
+## Classification
+{: .col-2}
+
+### Logistic regression
+
+#### scikit-learn
+```python
+>>> from sklearn.linear_model import LogisticRegression
+>>> x = np.array([[1, 2], [2, 1], [2, 3], [6, 5], [7, 7], [8, 6]])
+>>> y = np.array([0, 0, 0, 1, 1, 1])
+>>> model = LogisticRegression().fit(x, y)
+>>> model.predict(np.array([[1, 1], [7, 6]]))
+array([0, 1])
+```
+
+#### Scholar
+```elixir
+iex> alias Scholar.Linear.LogisticRegression
+iex> x = Nx.tensor([[1, 2], [2, 1], [2, 3], [6, 5], [7, 7], [8, 6]])
+iex> y = Nx.tensor([0, 0, 0, 1, 1, 1])
+iex> model = LogisticRegression.fit(x, y, num_classes: 2)
+iex> LogisticRegression.predict(model, Nx.tensor([[1, 1], [7, 6]]))
+#Nx.Tensor<
+  s32[2]
+  [0, 1]
+>
+```
+
+### k-nearest neighbors
+
+#### scikit-learn
+```python
+>>> from sklearn.neighbors import KNeighborsClassifier
+>>> x = np.array([[1, 2], [2, 1], [2, 3], [6, 5], [7, 7], [8, 6]])
+>>> y = np.array([0, 0, 0, 1, 1, 1])
+>>> model = KNeighborsClassifier(n_neighbors=3).fit(x, y)
+>>> model.predict(np.array([[1, 1], [7, 6]]))
+array([0, 1])
+```
+
+#### Scholar
+```elixir
+iex> alias Scholar.Neighbors.KNNClassifier
+iex> x = Nx.tensor([[1, 2], [2, 1], [2, 3], [6, 5], [7, 7], [8, 6]])
+iex> y = Nx.tensor([0, 0, 0, 1, 1, 1])
+iex> model = KNNClassifier.fit(x, y, num_neighbors: 3, num_classes: 2)
+iex> KNNClassifier.predict(model, Nx.tensor([[1, 1], [7, 6]]))
+#Nx.Tensor<
+  s32[2]
+  [0, 1]
+>
+```
+
+## Regression
+{: .col-2}
+
+### Linear regression
+
+#### scikit-learn
+```python
+>>> from sklearn.linear_model import LinearRegression
+>>> x = np.array([[1], [2], [3], [4], [5]])
+>>> y = np.array([3.1, 4.9, 7.2, 8.8, 11.1])
+>>> model = LinearRegression().fit(x, y)
+>>> model.coef_
+array([1.99])
+>>> model.intercept_
+1.049999999999998
+```
+
+#### Scholar
+```elixir
+iex> alias Scholar.Linear.LinearRegression
+iex> x = Nx.tensor([[1], [2], [3], [4], [5]])
+iex> y = Nx.tensor([3.1, 4.9, 7.2, 8.8, 11.1])
+iex> model = LinearRegression.fit(x, y)
+iex> model.coefficients
+#Nx.Tensor<
+  f32[1]
+  [1.9900001]
+>
+iex> model.intercept
+#Nx.Tensor<
+  f32
+  1.0499992
+>
+```
+
+### Lasso
+
+#### scikit-learn
+```python
+>>> from sklearn.linear_model import Lasso
+>>> x = np.array([[1], [2], [3], [4], [5]])
+>>> y = np.array([3.1, 4.9, 7.2, 8.8, 11.1])
+>>> Lasso(alpha=0.1).fit(x, y).coef_
+array([1.94])
+```
+
+#### Scholar
+```elixir
+iex> alias Scholar.Linear.Lasso
+iex> x = Nx.tensor([[1], [2], [3], [4], [5]])
+iex> y = Nx.tensor([3.1, 4.9, 7.2, 8.8, 11.1])
+iex> Lasso.fit(x, y, alpha: 0.1).coefficients
+#Nx.Tensor<
+  f32[1]
+  [1.9400002]
+>
+```
+
+### k-nearest neighbors
+
+The targets of `KNNRegressor` must be two-dimensional, one column per
+output.
+
+#### scikit-learn
+```python
+>>> from sklearn.neighbors import KNeighborsRegressor
+>>> x = np.array([[1], [2], [3], [4], [5]])
+>>> y = np.array([3.1, 4.9, 7.2, 8.8, 11.1])
+>>> model = KNeighborsRegressor(n_neighbors=2).fit(x, y)
+>>> model.predict(np.array([[2.5]]))
+array([6.05])
+```
+
+#### Scholar
+```elixir
+iex> alias Scholar.Neighbors.KNNRegressor
+iex> x = Nx.tensor([[1], [2], [3], [4], [5]])
+iex> y = Nx.tensor([[3.1], [4.9], [7.2], [8.8], [11.1]])
+iex> model = KNNRegressor.fit(x, y, num_neighbors: 2)
+iex> KNNRegressor.predict(model, Nx.tensor([[2.5]]))
+#Nx.Tensor<
+  f32[1][1]
+  [
+    [6.05]
+  ]
+>
+```
+
+## Clustering
+{: .col-2}
+
+### k-means
+
+#### scikit-learn
+```python
+>>> from sklearn.cluster import KMeans
+>>> x = np.array([[1, 2], [2, 1], [2, 3], [6, 5], [7, 7], [8, 6]])
+>>> model = KMeans(n_clusters=2, random_state=0).fit(x)
+>>> model.cluster_centers_
+array([[7.        , 6.        ],
+       [1.66666667, 2.        ]])
+```
+
+#### Scholar
+```elixir
+iex> alias Scholar.Cluster.KMeans
+iex> x = Nx.tensor([[1, 2], [2, 1], [2, 3], [6, 5], [7, 7], [8, 6]])
+iex> key = Nx.Random.key(0)
+iex> model = KMeans.fit(x, num_clusters: 2, key: key)
+iex> model.clusters
+#Nx.Tensor<
+  f32[2][2]
+  [
+    [7.0, 6.0],
+    [1.6666666, 2.0]
+  ]
+>
+```
+
+### DBSCAN
+
+Noise points are labelled `-1` in both libraries.
+
+#### scikit-learn
+```python
+>>> from sklearn.cluster import DBSCAN
+>>> x = np.array([[1, 2], [2, 1], [2, 3], [6, 5], [7, 7], [8, 6], [20, 20]])
+>>> DBSCAN(eps=3.0, min_samples=2).fit(x).labels_
+array([ 0,  0,  0,  1,  1,  1, -1])
+```
+
+#### Scholar
+```elixir
+iex> alias Scholar.Cluster.DBSCAN
+iex> x = Nx.tensor([[1, 2], [2, 1], [2, 3], [6, 5], [7, 7], [8, 6], [20, 20]])
+iex> DBSCAN.fit(x, eps: 3.0, min_samples: 2).labels
+#Nx.Tensor<
+  s32[7]
+  [0, 0, 0, 1, 1, 1, -1]
+>
+```
+
+## Dimensionality reduction
+{: .col-2}
+
+### PCA
+
+The sign of each component is arbitrary, so projections may come out
+mirrored between libraries. The explained variance does not depend on it.
+
+#### scikit-learn
+```python
+>>> from sklearn.decomposition import PCA
+>>> x = np.array([[1, 2, 3], [2, 4, 5], [3, 6, 8], [4, 8, 9]])
+>>> PCA(n_components=2).fit(x).explained_variance_ratio_
+array([0.99226494, 0.00773506])
+```
+
+#### Scholar
+```elixir
+iex> alias Scholar.Decomposition.PCA
+iex> x = Nx.tensor([[1, 2, 3], [2, 4, 5], [3, 6, 8], [4, 8, 9]])
+iex> PCA.fit(x, num_components: 2).explained_variance_ratio
+#Nx.Tensor<
+  f32[2]
+  [0.9922649, 0.007735091]
+>
+```
+
+## Preprocessing
+{: .col-2}
+
+### Standard scaling
+
+Scholar scalers reduce over the whole tensor by default. Pass `axes: [0]`
+to scale each feature on its own, as scikit-learn does.
+
+#### scikit-learn
+```python
+>>> from sklearn.preprocessing import StandardScaler
+>>> x = np.array([[1, -1, 2], [2, 0, 0], [0, 1, -1]])
+>>> StandardScaler().fit_transform(x)
+array([[ 0.        , -1.22474487,  1.33630621],
+       [ 1.22474487,  0.        , -0.26726124],
+       [-1.22474487,  1.22474487, -1.06904497]])
+```
+
+#### Scholar
+```elixir
+iex> alias Scholar.Preprocessing.StandardScaler
+iex> x = Nx.tensor([[1, -1, 2], [2, 0, 0], [0, 1, -1]])
+iex> StandardScaler.fit_transform(x, axes: [0])
+#Nx.Tensor<
+  f32[3][3]
+  [
+    [0.0, -1.2247448, 1.3363062],
+    [1.2247448, 0.0, -0.26726127],
+    [-1.2247448, 1.2247448, -1.0690451]
+  ]
+>
+```
+
+### One-hot encoding
+
+#### scikit-learn
+```python
+>>> from sklearn.preprocessing import OneHotEncoder
+>>> x = np.array([[0], [2], [1], [2]])
+>>> OneHotEncoder().fit_transform(x).toarray()
+array([[1., 0., 0.],
+       [0., 0., 1.],
+       [0., 1., 0.],
+       [0., 0., 1.]])
+```
+
+#### Scholar
+```elixir
+iex> alias Scholar.Preprocessing.OneHotEncoder
+iex> x = Nx.tensor([0, 2, 1, 2])
+iex> OneHotEncoder.fit_transform(x, num_categories: 3)
+#Nx.Tensor<
+  u8[4][3]
+  [
+    [1, 0, 0],
+    [0, 0, 1],
+    [0, 1, 0],
+    [0, 0, 1]
+  ]
+>
+```
+
+### Imputing missing values
+
+#### scikit-learn
+```python
+>>> from sklearn.impute import SimpleImputer
+>>> x = np.array([[1, 2], [np.nan, 3], [7, 6]])
+>>> SimpleImputer(strategy="mean").fit_transform(x)
+array([[1., 2.],
+       [4., 3.],
+       [7., 6.]])
+```
+
+#### Scholar
+```elixir
+iex> alias Scholar.Impute.SimpleImputer
+iex> x = Nx.tensor([[1, 2], [:nan, 3], [7, 6]])
+iex> model = SimpleImputer.fit(x, strategy: :mean)
+iex> SimpleImputer.transform(model, x)
+#Nx.Tensor<
+  f32[3][2]
+  [
+    [1.0, 2.0],
+    [4.0, 3.0],
+    [7.0, 6.0]
+  ]
+>
+```
+
+## Metrics
+{: .col-2}
+
+### Accuracy
+
+#### scikit-learn
+```python
+>>> from sklearn.metrics import accuracy_score
+>>> y_true = np.array([0, 1, 2, 2, 1, 0])
+>>> y_pred = np.array([0, 2, 2, 2, 1, 1])
+>>> accuracy_score(y_true, y_pred)
+0.6666666666666666
+```
+
+#### Scholar
+```elixir
+iex> alias Scholar.Metrics.Classification
+iex> y_true = Nx.tensor([0, 1, 2, 2, 1, 0])
+iex> y_pred = Nx.tensor([0, 2, 2, 2, 1, 1])
+iex> Classification.accuracy(y_true, y_pred)
+#Nx.Tensor<
+  f32
+  0.6666667
+>
+```
+
+### F1 score
+
+#### scikit-learn
+```python
+>>> from sklearn.metrics import f1_score
+>>> y_true = np.array([0, 1, 2, 2, 1, 0])
+>>> y_pred = np.array([0, 2, 2, 2, 1, 1])
+>>> f1_score(y_true, y_pred, average="macro")
+0.6555555555555556
+```
+
+#### Scholar
+```elixir
+iex> alias Scholar.Metrics.Classification
+iex> y_true = Nx.tensor([0, 1, 2, 2, 1, 0])
+iex> y_pred = Nx.tensor([0, 2, 2, 2, 1, 1])
+iex> Classification.f1_score(y_true, y_pred, num_classes: 3, average: :macro)
+#Nx.Tensor<
+  f32
+  0.65555555
+>
+```
+
+### Confusion matrix
+
+#### scikit-learn
+```python
+>>> from sklearn.metrics import confusion_matrix
+>>> y_true = np.array([0, 1, 2, 2, 1, 0])
+>>> y_pred = np.array([0, 2, 2, 2, 1, 1])
+>>> confusion_matrix(y_true, y_pred)
+array([[1, 1, 0],
+       [0, 1, 1],
+       [0, 0, 2]])
+```
+
+#### Scholar
+```elixir
+iex> alias Scholar.Metrics.Classification
+iex> y_true = Nx.tensor([0, 1, 2, 2, 1, 0])
+iex> y_pred = Nx.tensor([0, 2, 2, 2, 1, 1])
+iex> Classification.confusion_matrix(y_true, y_pred, num_classes: 3)
+#Nx.Tensor<
+  u32[3][3]
+  [
+    [1, 1, 0],
+    [0, 1, 1],
+    [0, 0, 2]
+  ]
+>
+```
+
+### Regression metrics
+
+#### scikit-learn
+```python
+>>> from sklearn.metrics import mean_squared_error, r2_score
+>>> y_true = np.array([3.0, -0.5, 2.0, 7.0])
+>>> y_pred = np.array([2.5, 0.0, 2.0, 8.0])
+>>> mean_squared_error(y_true, y_pred)
+0.375
+>>> r2_score(y_true, y_pred)
+0.9486081370449679
+```
+
+#### Scholar
+```elixir
+iex> alias Scholar.Metrics.Regression
+iex> y_true = Nx.tensor([3.0, -0.5, 2.0, 7.0])
+iex> y_pred = Nx.tensor([2.5, 0.0, 2.0, 8.0])
+iex> Regression.mean_square_error(y_true, y_pred)
+#Nx.Tensor<
+  f32
+  0.375
+>
+iex> Regression.r2_score(y_true, y_pred)
+#Nx.Tensor<
+  f32
+  0.94860816
+>
+```
+
+### Silhouette score
+
+#### scikit-learn
+```python
+>>> from sklearn.metrics import silhouette_score
+>>> x = np.array([[1, 2], [2, 1], [2, 3], [6, 5], [7, 7], [8, 6]])
+>>> labels = np.array([0, 0, 0, 1, 1, 1])
+>>> silhouette_score(x, labels)
+0.726858887638711
+```
+
+#### Scholar
+```elixir
+iex> alias Scholar.Metrics.Clustering
+iex> x = Nx.tensor([[1, 2], [2, 1], [2, 3], [6, 5], [7, 7], [8, 6]])
+iex> labels = Nx.tensor([0, 0, 0, 1, 1, 1])
+iex> Clustering.silhouette_score(x, labels, num_clusters: 2)
+#Nx.Tensor<
+  f32
+  0.7268589
+>
+```
+
+## Model selection
+{: .col-2}
+
+### k-fold split
+
+`KFold` yields indices, while `Scholar.ModelSelection.k_fold_split/2`
+yields the slices of the tensor itself.
+
+#### scikit-learn
+```python
+>>> from sklearn.model_selection import KFold
+>>> x = np.arange(6)
+>>> [x[test].tolist() for _, test in KFold(n_splits=3).split(x)]
+[[0, 1], [2, 3], [4, 5]]
+```
+
+#### Scholar
+```elixir
+iex> alias Scholar.ModelSelection
+iex> x = Nx.iota({6})
+iex> ModelSelection.k_fold_split(x, 3)
+...> |> Enum.map(fn {_train, test} -> Nx.to_list(test) end)
+[[0, 1], [2, 3], [4, 5]]
+```

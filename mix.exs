@@ -56,6 +56,8 @@ defmodule Scholar.MixProject do
       extra_section: "Guides",
       extras: [
         "README.md",
+        "guides/cheatsheets/scholar.cheatmd",
+        "guides/cheatsheets/scikit_learn_scholar.cheatmd",
         "notebooks/cv_gradient_boosting_tree.livemd",
         # "notebooks/hierarchical_clustering.livemd",
         "notebooks/k_means.livemd",
@@ -64,6 +66,10 @@ defmodule Scholar.MixProject do
         "notebooks/manifold_learning.livemd",
         "notebooks/mds.livemd",
         "notebooks/nearest_neighbors.livemd"
+      ],
+      groups_for_extras: [
+        Cheatsheets: ~r"^guides/cheatsheets/",
+        Notebooks: ~r"^notebooks/"
       ],
       groups_for_modules: [
         "Linear models": [
