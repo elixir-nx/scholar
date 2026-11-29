@@ -763,12 +763,15 @@ defmodule Scholar.Cluster.Hierarchical do
   defnp average(dac, dbc, _dab, sa, sb, _sc),
     do: (sa * dac + sb * dbc) / (sa + sb)
 
-  # SciPy's arithmetic, clamped like ward/6.
-  defnp centroid(dac, dbc, dab, sa, sb, _sc),
-    do:
-      Nx.sqrt(
-        Nx.max((sa * dac * dac + sb * dbc * dbc - sa * sb * dab * dab / (sa + sb)) / (sa + sb), 0)
-      )
+  # SciPy's arithmetic, clamped like ward/6. Sizes are cast first so sa * sb cannot overflow.
+  defnp centroid(dac, dbc, dab, sa, sb, _sc) do
+    sa = Nx.as_type(sa, Nx.type(dab))
+    sb = Nx.as_type(sb, Nx.type(dab))
+
+    Nx.sqrt(
+      Nx.max((sa * dac * dac + sb * dbc * dbc - sa * sb * dab * dab / (sa + sb)) / (sa + sb), 0)
+    )
+  end
 
   defnp complete(dac, dbc, _dab, _sa, _sb, _sc),
     do: Nx.max(dac, dbc)
