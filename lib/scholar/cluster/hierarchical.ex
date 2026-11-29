@@ -206,7 +206,17 @@ defmodule Scholar.Cluster.Hierarchical do
         l when l in [:centroid, :median] ->
           &generic/3
 
-        l when l in [:average, :complete, :single, :ward, :weighted] ->
+        :single ->
+          # TODO draft: Prim's MST like scipy's mst_single_linkage
+          row_fun =
+            case dissimilarity do
+              :precomputed -> &precomputed_row/2
+              :euclidean -> &euclidean_row/2
+            end
+
+          fn data, _, _ -> mst(data, row_fun) end
+
+        l when l in [:average, :complete, :ward, :weighted] ->
           &nn_chain/3
       end
 
@@ -454,6 +464,96 @@ defmodule Scholar.Cluster.Hierarchical do
     sizes = Nx.select(incomplete, 0, sizes[perm])
 
     {clades, diss[perm], sizes}
+  end
+
+  defnp precomputed_row(data, i), do: data[i]
+
+  defnp euclidean_row(data, i) do
+    Nx.sqrt(Nx.sum((data - data[i]) ** 2, axes: [1]))
+  end
+
+  # scipy mst_single_linkage + label
+  defnp mst(data, row_fun) do
+    {n, _} = Nx.shape(data)
+    type = Nx.Type.to_floating(Nx.type(data))
+    inf = Nx.Constants.infinity(type)
+
+    merged = Nx.broadcast(Nx.u8(0), {n})
+    d = Nx.broadcast(inf, {n})
+    nan_hit = Nx.broadcast(Nx.u8(0), {n})
+    from = Nx.broadcast(0, {n - 1})
+    to = Nx.broadcast(0, {n - 1})
+    w = Nx.broadcast(inf, {n - 1})
+
+    {{from, to, w}, _} =
+      while {{from, to, w}, {k = 0, x = 0, merged, d, nan_hit, data}}, k < n - 1 do
+        merged = Nx.indexed_put(merged, Nx.reshape(x, {1, 1}), Nx.tensor([1], type: :u8))
+        row = row_fun.(data, x) |> Nx.as_type(type)
+        d = Nx.select(row < d, row, d)
+        nan_hit = nan_hit or Nx.is_nan(row)
+        masked = Nx.select(merged, inf, d)
+        y = Nx.argmin(masked)
+        stuck = Nx.reduce_min(masked) == inf
+        # nothing finite left: merge through a NaN if there is one (nn_chain does), else
+        # take the first unmerged point and mark the edge as not made (inf)
+        nan_candidates = nan_hit and not merged
+        has_nan = Nx.any(nan_candidates)
+        y = Nx.select(stuck, Nx.select(has_nan, Nx.argmax(nan_candidates), Nx.argmin(merged)), y)
+        h = Nx.select(stuck, Nx.select(has_nan, Nx.Constants.nan(type), inf), masked[y])
+
+        from = Nx.indexed_put(from, Nx.reshape(k, {1, 1}), Nx.reshape(x, {1}))
+        to = Nx.indexed_put(to, Nx.reshape(k, {1, 1}), Nx.reshape(y, {1}))
+        w = Nx.indexed_put(w, Nx.reshape(k, {1, 1}), Nx.reshape(h, {1}))
+        {{from, to, w}, {k + 1, y, merged, d, nan_hit, data}}
+      end
+
+    # by height, then edges not made go last (NaN merges stay before them)
+    order = Nx.argsort(w, stable: true)
+    order = Nx.take(order, Nx.argsort(Nx.take(w, order) == inf, stable: true))
+    from = Nx.take(from, order)
+    to = Nx.take(to, order)
+    w = Nx.take(w, order)
+
+    # label: cluster id of every point, sizes of every clade id
+    labels = Nx.iota({n})
+    sizes = Nx.broadcast(1, {2 * n - 1})
+    clades = Nx.broadcast(-1, {n - 1, 2})
+
+    {{clades, sizes}, _} =
+      while {{clades, sizes}, {k = 0, labels, from, to, w}}, k < n - 1 do
+        made = w[k] != inf
+        a = labels[from[k]]
+        b = labels[to[k]]
+        lo = Nx.min(a, b)
+        hi = Nx.max(a, b)
+        new_id = n + k
+
+        clades =
+          Nx.select(
+            made,
+            Nx.put_slice(clades, [k, 0], Nx.stack([lo, hi]) |> Nx.reshape({1, 2})),
+            clades
+          )
+
+        sizes =
+          Nx.select(
+            made,
+            Nx.indexed_put(
+              sizes,
+              Nx.reshape(new_id, {1, 1}),
+              Nx.reshape(sizes[a] + sizes[b], {1})
+            ),
+            sizes
+          )
+
+        labels = Nx.select(made and (labels == a or labels == b), new_id, labels)
+        {{clades, sizes}, {k + 1, labels, from, to, w}}
+      end
+
+    incomplete = w == inf
+    sizes = Nx.select(incomplete, 0, sizes[n..(2 * n - 2)])
+    w = Nx.select(incomplete, Nx.Constants.nan(type), w)
+    {clades, w, sizes}
   end
 
   # SciPy's generic algorithm (Muellner, 2011). Centroid and median are not reducible, so
