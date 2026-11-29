@@ -188,10 +188,10 @@ defmodule Scholar.Cluster.HierarchicalTest do
     end
   end
 
-  describe "centroid linkage" do
+  describe "centroid and median linkages" do
     setup do
-      # Reference values from `scipy.cluster.hierarchy.linkage(data, method="centroid")`. The
-      # last merge is lower than the one before it.
+      # Reference values from `scipy.cluster.hierarchy.linkage(data, method=...)`. Both
+      # linkages make their last merge lower than the one before it.
       %{
         data:
           Nx.tensor(
@@ -226,6 +226,31 @@ defmodule Scholar.Cluster.HierarchicalTest do
       assert model.sizes == Nx.tensor([2, 2, 2, 3, 5, 7])
     end
 
+    test "median matches scipy", %{data: data} do
+      model = Hierarchical.fit(data, linkage: :median)
+
+      assert model.clades == Nx.tensor([[0, 4], [2, 5], [1, 3], [6, 8], [9, 10], [7, 11]])
+
+      assert_all_close(
+        model.dissimilarities,
+        Nx.tensor(
+          [
+            0.8544003745317537,
+            1.4422205101855956,
+            2.0,
+            2.7658633371878665,
+            4.708768416475799,
+            4.195905742506617
+          ],
+          type: :f64
+        ),
+        atol: 1.0e-12,
+        rtol: 1.0e-12
+      )
+
+      assert model.sizes == Nx.tensor([2, 2, 2, 3, 5, 7])
+    end
+
     test "f32 input matches scipy", %{data: data} do
       model = Hierarchical.fit(Nx.as_type(data, :f32), linkage: :centroid)
 
@@ -239,22 +264,31 @@ defmodule Scholar.Cluster.HierarchicalTest do
 
     test "labels follow the merge order across an inversion", %{data: data} do
       centroid = Hierarchical.fit(data, linkage: :centroid)
+      median = Hierarchical.fit(data, linkage: :median)
 
       assert Hierarchical.labels_list(centroid, cluster_by: [num_clusters: 2]) ==
                [0, 1, 0, 1, 0, 0, 0]
 
+      assert Hierarchical.labels_list(median, cluster_by: [num_clusters: 2]) ==
+               [0, 1, 1, 1, 0, 1, 1]
+
       # Same partition as `scipy.cluster.hierarchy.fcluster(Z, 4.4, criterion="distance")`.
       assert Hierarchical.labels_list(centroid, cluster_by: [height: 4.4]) ==
+               [0, 1, 2, 1, 0, 2, 2]
+
+      assert Hierarchical.labels_list(median, cluster_by: [height: 4.4]) ==
                [0, 1, 2, 1, 0, 2, 2]
     end
 
     test "works with jit_apply", %{data: data} do
-      model = Hierarchical.fit(data, linkage: :centroid)
-      jitted = Nx.Defn.jit_apply(&Hierarchical.fit(&1, linkage: :centroid), [data])
+      for linkage <- [:centroid, :median] do
+        model = Hierarchical.fit(data, linkage: linkage)
+        jitted = Nx.Defn.jit_apply(&Hierarchical.fit(&1, linkage: linkage), [data])
 
-      assert jitted.clades == model.clades
-      assert_all_close(jitted.dissimilarities, model.dissimilarities)
-      assert jitted.sizes == model.sizes
+        assert jitted.clades == model.clades
+        assert_all_close(jitted.dissimilarities, model.dissimilarities)
+        assert jitted.sizes == model.sizes
+      end
     end
   end
 
@@ -378,7 +412,7 @@ defmodule Scholar.Cluster.HierarchicalTest do
       }
     end
 
-    for linkage <- [:average, :centroid, :complete, :single, :ward, :weighted] do
+    for linkage <- [:average, :centroid, :complete, :median, :single, :ward, :weighted] do
       test "#{linkage} matches computing the dissimilarities internally", %{data: data} do
         linkage = unquote(linkage)
         dissimilarities = Scholar.Metrics.Distance.pairwise_euclidean(data)
@@ -512,7 +546,7 @@ defmodule Scholar.Cluster.HierarchicalTest do
       assert Nx.to_number(Nx.all(Nx.greater(model.sizes, 0))) == 1
     end
 
-    test "centroid reports the merge that could not be made" do
+    test "centroid and median report the merge that could not be made" do
       d =
         Nx.tensor([
           [0.0, 1.0, 1.0, :infinity],
@@ -521,12 +555,14 @@ defmodule Scholar.Cluster.HierarchicalTest do
           [:infinity, :infinity, :infinity, 0.0]
         ])
 
-      model = Hierarchical.fit(d, dissimilarity: :precomputed, linkage: :centroid)
+      for linkage <- [:centroid, :median] do
+        model = Hierarchical.fit(d, dissimilarity: :precomputed, linkage: linkage)
 
-      assert model.clades == Nx.tensor([[0, 1], [2, 4], [-1, -1]])
-      assert model.sizes == Nx.tensor([2, 3, 0])
-      assert_all_close(model.dissimilarities[0..1], Nx.tensor([1.0, 1.118034]))
-      assert Nx.is_nan(model.dissimilarities[2]) == Nx.tensor(1, type: :u8)
+        assert model.clades == Nx.tensor([[0, 1], [2, 4], [-1, -1]])
+        assert model.sizes == Nx.tensor([2, 3, 0])
+        assert_all_close(model.dissimilarities[0..1], Nx.tensor([1.0, 1.118034]))
+        assert Nx.is_nan(model.dissimilarities[2]) == Nx.tensor(1, type: :u8)
+      end
     end
 
     test "several unreachable clades report every merge that could not be made" do

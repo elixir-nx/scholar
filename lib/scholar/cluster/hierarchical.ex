@@ -13,16 +13,16 @@ defmodule Scholar.Cluster.Hierarchical do
   Due to the requirements of the current implementation, only these options are supported:
 
     * `dissimilarity: :euclidean | :precomputed`
-    * `linkage: :average | :centroid | :complete | :single | :ward | :weighted`
+    * `linkage: :average | :centroid | :complete | :median | :single | :ward | :weighted`
 
   For `:average`, `:complete`, `:single`, `:ward` and `:weighted` we use the
   nearest-neighbor-chain algorithm, which is $O(n^2)$ in both time and memory, where $n$ is the
   number of data points.
   This is the best known bound for this family of linkages, but it relies on a property they
-  share and `:centroid` does not: merging two clades never brings the result closer
+  share and `:centroid` and `:median` do not: merging two clades never brings the result closer
   to a third clade than either of them was.
 
-  For `:centroid` we use the generic algorithm instead, which is $O(n^3)$ in the
+  For `:centroid` and `:median` we use the generic algorithm instead, which is $O(n^3)$ in the
   worst case but usually close to $O(n^2)$ in time, and $O(n^2)$ in memory.
   """
   import Nx.Defn
@@ -39,7 +39,7 @@ defmodule Scholar.Cluster.Hierarchical do
     :average,
     :centroid,
     :complete,
-    # :median,
+    :median,
     :single,
     :ward,
     :weighted
@@ -66,8 +66,9 @@ defmodule Scholar.Cluster.Hierarchical do
           clustering.
 
           Symmetry is not checked, since that would require inspecting the tensor.
-          Note also that `linkage: :ward` and `:centroid` assume euclidean dissimilarities,
-          so pairing them with an arbitrary precomputed matrix is not meaningful.
+          Note also that `linkage: :ward`, `:centroid` and `:median` assume euclidean
+          dissimilarities, so pairing them with an arbitrary precomputed matrix is not
+          meaningful.
 
       See "Limitations" in the moduledoc for an explanation of the lack of choices.
       """
@@ -86,6 +87,10 @@ defmodule Scholar.Cluster.Hierarchical do
         * `:centroid` - The euclidean distance between the centroids of the two clades.
 
         * `:complete` - (Historic name) The maximum dissimilarity across all pairs of points.
+
+        * `:median` - The euclidean distance between the centers of the two clades, where the
+          center of a merged clade is the midpoint of the centers of the clades it was made
+          from, regardless of their sizes. Also known as WPGMC.
 
         * `:single` - (Historic name) The minimum dissimilarity across all pairs of points.
 
@@ -126,10 +131,10 @@ defmodule Scholar.Cluster.Hierarchical do
       Represented by the heights of each clade in a dendrogram plot.
       Determined by both the `:dissimilarity` and `:linkage` options.
 
-      Merges are listed in the order they were made. For every linkage but `:centroid` that
-      order is also ascending in dissimilarity. Centroid can merge at a smaller dissimilarity
-      than an earlier merge (an inversion in the dendrogram), and the rows are not sorted
-      then, since every clade must come after the clades it was made from.
+      Merges are listed in the order they were made. For every linkage but `:centroid` and
+      `:median` that order is also ascending in dissimilarity. Those two can merge at a
+      smaller dissimilarity than an earlier merge (an inversion in the dendrogram), and the
+      rows are not sorted then, since every clade must come after the clades it was made from.
 
     * `num_points` (`pos_integer/0`) -
       Number of points in the dataset.
@@ -190,7 +195,7 @@ defmodule Scholar.Cluster.Hierarchical do
         :average -> &average/6
         :centroid -> &centroid/6
         :complete -> &complete/6
-        # :median -> &median/6
+        :median -> &median/6
         :single -> &single/6
         :ward -> &ward/6
         :weighted -> &weighted/6
@@ -198,8 +203,7 @@ defmodule Scholar.Cluster.Hierarchical do
 
     dendrogram_fun =
       case linkage do
-        # TODO: :median
-        :centroid ->
+        l when l in [:centroid, :median] ->
           &generic/3
 
         l when l in [:average, :complete, :single, :ward, :weighted] ->
@@ -452,8 +456,9 @@ defmodule Scholar.Cluster.Hierarchical do
     {clades, diss[perm], sizes}
   end
 
-  # SciPy's generic algorithm (Muellner, 2011). Centroid is not reducible, so nn_chain/3
-  # could miss the closest pair. Rows stay in merge order since heights can decrease.
+  # SciPy's generic algorithm (Muellner, 2011). Centroid and median are not reducible, so
+  # nn_chain/3 could miss the closest pair. Rows stay in merge order since heights can
+  # decrease.
   defnp generic(data, dissimilarity_fun, update_fun) do
     pairwise = dissimilarity_fun.(data)
     {n, _} = Nx.shape(pairwise)
@@ -671,8 +676,8 @@ defmodule Scholar.Cluster.Hierarchical do
   defnp complete(dac, dbc, _dab, _sa, _sb, _sc),
     do: Nx.max(dac, dbc)
 
-  # defnp median(dac, dbc, dab, _sa, _sb, _sc),
-  #   do: Nx.sqrt(dac / 2 + dbc / 2 - dab / 4)
+  defnp median(dac, dbc, dab, _sa, _sb, _sc),
+    do: Nx.sqrt(Nx.max(0.5 * (dac * dac + dbc * dbc) - 0.25 * dab * dab, 0))
 
   defnp single(dac, dbc, _dab, _sa, _sb, _sc),
     do: Nx.min(dac, dbc)
