@@ -13,18 +13,17 @@ defmodule Scholar.Cluster.Hierarchical do
   Due to the requirements of the current implementation, only these options are supported:
 
     * `dissimilarity: :euclidean | :precomputed`
-    * `linkage: :average | :complete | :single | :ward | :weighted`
+    * `linkage: :average | :centroid | :complete | :single | :ward | :weighted`
 
-  We use the nearest-neighbor-chain algorithm, which is $O(n^2)$ in both time and memory, where
-  $n$ is the number of data points.
-  This is better than the generic algorithm, which is $O(n^3)$, and is the best known bound for
-  this family of linkages.
+  For `:average`, `:complete`, `:single`, `:ward` and `:weighted` we use the
+  nearest-neighbor-chain algorithm, which is $O(n^2)$ in both time and memory, where $n$ is the
+  number of data points.
+  This is the best known bound for this family of linkages, but it relies on a property they
+  share and `:centroid` does not: merging two clades never brings the result closer
+  to a third clade than either of them was.
 
-  However, the implementation requires certain theoretical properties of the dissimilarities and
-  linkages.
-  As such, we've restricted the options to only those combinations with the correct properties.
-
-  In the future, we plan to add additional algorithms which won't have the same restrictions.
+  For `:centroid` we use the generic algorithm instead, which is $O(n^3)$ in the
+  worst case but usually close to $O(n^2)$ in time, and $O(n^2)$ in memory.
   """
   import Nx.Defn
 
@@ -38,7 +37,7 @@ defmodule Scholar.Cluster.Hierarchical do
 
   @linkage_types [
     :average,
-    # :centroid,
+    :centroid,
     :complete,
     # :median,
     :single,
@@ -67,8 +66,8 @@ defmodule Scholar.Cluster.Hierarchical do
           clustering.
 
           Symmetry is not checked, since that would require inspecting the tensor.
-          Note also that `linkage: :ward` assumes euclidean dissimilarities, so pairing
-          it with an arbitrary precomputed matrix is not meaningful.
+          Note also that `linkage: :ward` and `:centroid` assume euclidean dissimilarities,
+          so pairing them with an arbitrary precomputed matrix is not meaningful.
 
       See "Limitations" in the moduledoc for an explanation of the lack of choices.
       """
@@ -83,6 +82,8 @@ defmodule Scholar.Cluster.Hierarchical do
       Choices:
 
         * `:average` - The unweighted average dissimilarity across all pairs of points.
+
+        * `:centroid` - The euclidean distance between the centroids of the two clades.
 
         * `:complete` - (Historic name) The maximum dissimilarity across all pairs of points.
 
@@ -124,6 +125,11 @@ defmodule Scholar.Cluster.Hierarchical do
       Contains a metric that measures the intra-clade closeness of each newly formed clade.
       Represented by the heights of each clade in a dendrogram plot.
       Determined by both the `:dissimilarity` and `:linkage` options.
+
+      Merges are listed in the order they were made. For every linkage but `:centroid` that
+      order is also ascending in dissimilarity. Centroid can merge at a smaller dissimilarity
+      than an earlier merge (an inversion in the dendrogram), and the rows are not sorted
+      then, since every clade must come after the clades it was made from.
 
     * `num_points` (`pos_integer/0`) -
       Number of points in the dataset.
@@ -182,7 +188,7 @@ defmodule Scholar.Cluster.Hierarchical do
     update_fun =
       case linkage do
         :average -> &average/6
-        # :centroid -> &centroid/6
+        :centroid -> &centroid/6
         :complete -> &complete/6
         # :median -> &median/6
         :single -> &single/6
@@ -192,7 +198,10 @@ defmodule Scholar.Cluster.Hierarchical do
 
     dendrogram_fun =
       case linkage do
-        # TODO: :centroid, :median
+        # TODO: :median
+        :centroid ->
+          &generic/3
+
         l when l in [:average, :complete, :single, :ward, :weighted] ->
           &nn_chain/3
       end
@@ -443,6 +452,120 @@ defmodule Scholar.Cluster.Hierarchical do
     {clades, diss[perm], sizes}
   end
 
+  # SciPy's generic algorithm (Muellner, 2011). Centroid is not reducible, so nn_chain/3
+  # could miss the closest pair. Rows stay in merge order since heights can decrease.
+  defnp generic(data, dissimilarity_fun, update_fun) do
+    pairwise = dissimilarity_fun.(data)
+    {n, _} = Nx.shape(pairwise)
+    pairwise = Nx.broadcast(:infinity, {n}) |> Nx.make_diagonal() |> Nx.add(pairwise)
+    type = Nx.type(pairwise)
+    infinity = Nx.Constants.infinity(type)
+    slots = Nx.iota({n})
+
+    clades = Nx.broadcast(-1, {n - 1, 2})
+    sizes = Nx.broadcast(0, {n - 1})
+    diss = Nx.broadcast(Nx.Constants.nan(type), {n - 1})
+    pointers = Nx.iota({n})
+    cluster_sizes = Nx.broadcast(1, {n})
+    alive = Nx.broadcast(Nx.u8(1), {n})
+
+    # NaN is never a nearest neighbor, same as in SciPy.
+    later = Nx.new_axis(slots, 1) < Nx.new_axis(slots, 0)
+    candidates = Nx.select(later and not Nx.is_nan(pairwise), pairwise, infinity)
+    neighbor = Nx.argmin(candidates, axis: 1)
+    min_dist = Nx.reduce_min(candidates, axes: [1])
+
+    {{clades, diss, sizes}, _} =
+      while {{clades, diss, sizes},
+             {count = 0, pointers, pairwise, alive, cluster_sizes, neighbor, min_dist,
+              aborted = Nx.u8(0)}},
+            count < n - 1 and aborted == 0 do
+        {x, y, dist, found, neighbor, min_dist, _} =
+          while {_x = 0, _y = 0, _dist = infinity, found = Nx.u8(0), neighbor, min_dist,
+                 {steps = count, pairwise, alive}},
+                found == 0 and steps < n do
+            # min_dist only bounds each slot's distance to its nearest neighbor from below.
+            bounds = Nx.select(alive and Nx.iota({n}) < n - 1, min_dist, infinity)
+            x = Nx.argmin(bounds)
+            bound = bounds[x]
+
+            row = nearest_row(pairwise[x], alive, x)
+            exact = Nx.take(row, neighbor[x]) == bound
+            nearest = Nx.argmin(row)
+            nearest_dist = Nx.reduce_min(row)
+
+            # Every bound being infinite means no finite distance is left to merge by.
+            found = exact or bound == infinity
+            rescan = not found
+
+            neighbor = put_if(neighbor, x, nearest, rescan)
+            min_dist = put_if(min_dist, x, nearest_dist, rescan)
+
+            y = Nx.select(found, neighbor[x], nearest)
+            dist = Nx.select(found, bound, nearest_dist)
+            {x, y, dist, found, neighbor, min_dist, {steps + 1, pairwise, alive}}
+          end
+
+        merge = found and dist != infinity
+
+        nx = cluster_sizes[x]
+        ny = cluster_sizes[y]
+        new_clade = Nx.stack([pointers[x], pointers[y]]) |> Nx.sort() |> Nx.new_axis(0)
+        clades = Nx.select(merge, Nx.put_slice(clades, [count, 0], new_clade), clades)
+        diss = put_if(diss, count, dist, merge)
+        sizes = put_if(sizes, count, nx + ny, merge)
+
+        # x is dropped and y now stands for the merged clade.
+        pointers = put_if(pointers, y, count + n, merge)
+        alive = put_if(alive, x, 0, merge)
+        cluster_sizes = cluster_sizes |> put_if(x, 0, merge) |> put_if(y, nx + ny, merge)
+
+        updates = update_fun.(pairwise[x], pairwise[y], dist, nx, ny, cluster_sizes)
+        updates = Nx.select(alive and slots != y, updates, infinity)
+
+        # Unguarded and column first, for the same reasons as in merge_one/14.
+        pairwise =
+          pairwise
+          |> Nx.put_slice([0, y], Nx.reshape(updates, {n, 1}))
+          |> Nx.put_slice([y, 0], Nx.reshape(updates, {1, n}))
+
+        neighbor = Nx.select(alive and slots < x and neighbor == x, y, neighbor)
+
+        closer = alive and slots < y and updates < min_dist
+        neighbor = Nx.select(closer, y, neighbor)
+        min_dist = Nx.select(closer, updates, min_dist)
+
+        row = nearest_row(updates, alive, y)
+        rescan_y = y < n - 1 and Nx.reduce_min(row) != infinity
+        neighbor = put_if(neighbor, y, Nx.argmin(row), rescan_y)
+        min_dist = put_if(min_dist, y, Nx.reduce_min(row), rescan_y)
+
+        {{clades, diss, sizes},
+         {count + 1, pointers, pairwise, alive, cluster_sizes, neighbor, min_dist, not merge}}
+      end
+
+    {clades, diss, sizes}
+  end
+
+  defnp nearest_row(row, alive, x) do
+    Nx.select(
+      alive and Nx.iota(Nx.shape(row)) > x and not Nx.is_nan(row),
+      row,
+      Nx.Constants.infinity(Nx.type(row))
+    )
+  end
+
+  # Avoids selecting between two full copies of the tensor.
+  defnp put_if(tensor, index, value, pred) do
+    value = Nx.select(pred, value, tensor[index])
+
+    Nx.indexed_put(
+      tensor,
+      Nx.reshape(index, {1, 1}),
+      Nx.reshape(value, {1}) |> Nx.as_type(Nx.type(tensor))
+    )
+  end
+
   # Merges clades i and j (or does nothing if `found` is false, which only happens when
   # the chain above stalled on a non-finite dissimilarity). Always does exactly the O(n)
   # work of one merge, rather than scanning every one of the n possible pairs to find the
@@ -538,8 +661,12 @@ defmodule Scholar.Cluster.Hierarchical do
   defnp average(dac, dbc, _dab, sa, sb, _sc),
     do: (sa * dac + sb * dbc) / (sa + sb)
 
-  # defnp centroid(dac, dbc, dab, sa, sb, _sc),
-  #   do: Nx.sqrt((sa * dac + sb * dbc) / (sa + sb) - sa * sb * dab / (sa + sb) ** 2)
+  # SciPy's arithmetic, clamped like ward/6.
+  defnp centroid(dac, dbc, dab, sa, sb, _sc),
+    do:
+      Nx.sqrt(
+        Nx.max((sa * dac * dac + sb * dbc * dbc - sa * sb * dab * dab / (sa + sb)) / (sa + sb), 0)
+      )
 
   defnp complete(dac, dbc, _dab, _sa, _sb, _sc),
     do: Nx.max(dac, dbc)
