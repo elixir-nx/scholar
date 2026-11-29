@@ -280,6 +280,17 @@ defmodule Scholar.Cluster.HierarchicalTest do
                [0, 1, 2, 1, 0, 2, 2]
     end
 
+    test "ties are broken in the same order as scipy" do
+      # Merging the tied pairs in another order is just as valid, but with median linkage it
+      # changes the heights that follow: the last merge would be at 5.5 instead of 6.0.
+      data = Nx.tensor([[9], [7], [1], [2], [8], [3]])
+      model = Hierarchical.fit(data, linkage: :median)
+
+      assert model.clades == Nx.tensor([[0, 4], [3, 5], [2, 7], [1, 6], [8, 9]])
+      assert_all_close(model.dissimilarities, Nx.tensor([1.0, 1.0, 1.5, 1.5, 6.0]))
+      assert model.sizes == Nx.tensor([2, 2, 3, 3, 6])
+    end
+
     test "works with jit_apply", %{data: data} do
       for linkage <- [:centroid, :median] do
         model = Hierarchical.fit(data, linkage: linkage)

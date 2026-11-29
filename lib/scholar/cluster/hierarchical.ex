@@ -457,8 +457,8 @@ defmodule Scholar.Cluster.Hierarchical do
   end
 
   # SciPy's generic algorithm (Muellner, 2011). Centroid and median are not reducible, so
-  # nn_chain/3 could miss the closest pair. Rows stay in merge order since heights can
-  # decrease.
+  # nn_chain/3 could miss the closest pair. The heap mirrors SciPy's since its tie order
+  # decides the tree, and rows stay in merge order since heights can decrease.
   defnp generic(data, dissimilarity_fun, update_fun) do
     pairwise = dissimilarity_fun.(data)
     {n, _} = Nx.shape(pairwise)
@@ -479,20 +479,19 @@ defmodule Scholar.Cluster.Hierarchical do
     candidates = Nx.select(later and not Nx.is_nan(pairwise), pairwise, infinity)
     neighbor = Nx.argmin(candidates, axis: 1)
     min_dist = Nx.reduce_min(candidates, axes: [1])
+    heap = heap_new(min_dist[0..(n - 2)])
 
     {{clades, diss, sizes}, _} =
       while {{clades, diss, sizes},
-             {count = 0, pointers, pairwise, alive, cluster_sizes, neighbor, min_dist,
+             {count = 0, pointers, pairwise, alive, cluster_sizes, neighbor, min_dist, heap,
               aborted = Nx.u8(0)}},
             count < n - 1 and aborted == 0 do
-        {x, y, dist, found, neighbor, min_dist, _} =
-          while {_x = 0, _y = 0, _dist = infinity, found = Nx.u8(0), neighbor, min_dist,
+        {x, y, dist, found, neighbor, min_dist, heap, _} =
+          while {_x = 0, _y = 0, _dist = infinity, found = Nx.u8(0), neighbor, min_dist, heap,
                  {steps = count, pairwise, alive}},
                 found == 0 and steps < n do
-            # min_dist only bounds each slot's distance to its nearest neighbor from below.
-            bounds = Nx.select(alive and Nx.iota({n}) < n - 1, min_dist, infinity)
-            x = Nx.argmin(bounds)
-            bound = bounds[x]
+            x = heap.keys[0]
+            bound = heap.values[0]
 
             row = nearest_row(pairwise[x], alive, x)
             exact = Nx.take(row, neighbor[x]) == bound
@@ -505,12 +504,14 @@ defmodule Scholar.Cluster.Hierarchical do
 
             neighbor = put_if(neighbor, x, nearest, rescan)
             min_dist = put_if(min_dist, x, nearest_dist, rescan)
+            heap = heap_change_value(heap, x, nearest_dist, rescan)
 
             y = Nx.select(found, neighbor[x], nearest)
             dist = Nx.select(found, bound, nearest_dist)
-            {x, y, dist, found, neighbor, min_dist, {steps + 1, pairwise, alive}}
+            {x, y, dist, found, neighbor, min_dist, heap, {steps + 1, pairwise, alive}}
           end
 
+        heap = heap_remove_min(heap)
         merge = found and dist != infinity
 
         nx = cluster_sizes[x]
@@ -536,17 +537,29 @@ defmodule Scholar.Cluster.Hierarchical do
 
         neighbor = Nx.select(alive and slots < x and neighbor == x, y, neighbor)
 
+        # In ascending order, since it shapes the heap.
         closer = alive and slots < y and updates < min_dist
-        neighbor = Nx.select(closer, y, neighbor)
-        min_dist = Nx.select(closer, updates, min_dist)
+        order = Nx.argsort(not closer, stable: true, type: :s32)
+
+        {neighbor, min_dist, heap, _} =
+          while {neighbor, min_dist, heap,
+                 {k = 0, num_closer = Nx.sum(closer), order, updates, y}},
+                k < num_closer do
+            z = order[k]
+
+            {put_if(neighbor, z, y, 1), put_if(min_dist, z, updates[z], 1),
+             heap_change_value(heap, z, updates[z], 1), {k + 1, num_closer, order, updates, y}}
+          end
 
         row = nearest_row(updates, alive, y)
         rescan_y = y < n - 1 and Nx.reduce_min(row) != infinity
         neighbor = put_if(neighbor, y, Nx.argmin(row), rescan_y)
         min_dist = put_if(min_dist, y, Nx.reduce_min(row), rescan_y)
+        heap = heap_change_value(heap, Nx.min(y, n - 2), Nx.reduce_min(row), rescan_y)
 
         {{clades, diss, sizes},
-         {count + 1, pointers, pairwise, alive, cluster_sizes, neighbor, min_dist, not merge}}
+         {count + 1, pointers, pairwise, alive, cluster_sizes, neighbor, min_dist, heap,
+          not merge}}
       end
 
     {clades, diss, sizes}
@@ -568,6 +581,90 @@ defmodule Scholar.Cluster.Hierarchical do
       tensor,
       Nx.reshape(index, {1, 1}),
       Nx.reshape(value, {1}) |> Nx.as_type(Nx.type(tensor))
+    )
+  end
+
+  # Binary min-heap keyed by position, with SciPy's exact sift rules.
+  defnp heap_new(values) do
+    {size} = Nx.shape(values)
+    heap = %{values: values, keys: Nx.iota({size}), indices: Nx.iota({size}), size: size}
+
+    {heap, _} =
+      while {heap, i = div(size, 2) - 1}, i >= 0 do
+        {heap_sift_down(heap, i, 1), i - 1}
+      end
+
+    heap
+  end
+
+  defnp heap_remove_min(heap) do
+    heap = heap_swap(heap, 0, heap.size - 1, 1)
+    heap = %{heap | size: heap.size - 1}
+    heap_sift_down(heap, 0, 1)
+  end
+
+  defnp heap_change_value(heap, key, value, pred) do
+    index = heap.indices[key]
+    old_value = heap.values[index]
+    heap = %{heap | values: put_if(heap.values, index, value, pred)}
+    heap = heap_sift_up(heap, index, pred and value < old_value)
+    heap_sift_down(heap, index, pred and not (value < old_value))
+  end
+
+  defnp heap_sift_up(heap, index, pred) do
+    {heap, _} =
+      while {heap, {index, pred = Nx.as_type(pred, :u8)}},
+            pred and index > 0 and heap.values[div(index - 1, 2)] > heap.values[index] do
+        parent = div(index - 1, 2)
+        {heap_swap(heap, index, parent, 1), {parent, pred}}
+      end
+
+    heap
+  end
+
+  defnp heap_sift_down(heap, index, pred) do
+    {heap, _} =
+      while {heap, {index, pred = Nx.as_type(pred, :u8)}}, pred and 2 * index + 1 < heap.size do
+        child = 2 * index + 1
+
+        child =
+          Nx.select(
+            child + 1 < heap.size and heap.values[child + 1] < heap.values[child],
+            child + 1,
+            child
+          )
+
+        pred = heap.values[index] > heap.values[child]
+        {heap_swap(heap, index, child, pred), {Nx.select(pred, child, index), pred}}
+      end
+
+    heap
+  end
+
+  defnp heap_swap(heap, i, j, pred) do
+    values = swap_if(heap.values, i, j, pred)
+    keys = swap_if(heap.keys, i, j, pred)
+    key_i = heap.keys[i]
+    key_j = heap.keys[j]
+
+    indices =
+      Nx.indexed_put(
+        heap.indices,
+        Nx.stack([key_i, key_j]) |> Nx.new_axis(-1),
+        Nx.select(pred, Nx.stack([j, i]), Nx.stack([i, j]))
+      )
+
+    %{heap | values: values, keys: keys, indices: indices}
+  end
+
+  defnp swap_if(tensor, i, j, pred) do
+    a = tensor[i]
+    b = tensor[j]
+
+    Nx.indexed_put(
+      tensor,
+      Nx.stack([i, j]) |> Nx.new_axis(-1),
+      Nx.select(pred, Nx.stack([b, a]), Nx.stack([a, b]))
     )
   end
 
