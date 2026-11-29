@@ -433,6 +433,65 @@ defmodule Scholar.Cluster.HDBSCANTest do
     end
   end
 
+  describe "max_cluster_size" do
+    # Reference: sklearn.cluster.HDBSCAN(min_cluster_size=2, min_samples=2,
+    # max_cluster_size=5).fit(x). The second and third blobs are replaced by the sub-clusters
+    # they split into, while the first one has none small enough and becomes noise. The
+    # clusters are numbered in a different order than scikit-learn's, so compare the grouping.
+    test "a cluster above the limit is replaced by its sub-clusters" do
+      model = HDBSCAN.fit(blobs(), min_cluster_size: 2, min_samples: 2, max_cluster_size: 5)
+
+      assert groups(model.labels) == [[6, 7, 8, 11], [9, 10], [12, 13, 15, 16], [14, 17]]
+
+      assert_all_close(
+        model.probabilities,
+        Nx.tensor([
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.534588270815941,
+          1.0,
+          1.0,
+          1.0,
+          0.6543589258253155,
+          1.0,
+          1.0,
+          1.0,
+          0.4263703362431833,
+          0.5356374544530236,
+          1.0
+        ])
+      )
+    end
+
+    # Reference: sklearn.cluster.HDBSCAN(min_cluster_size=3, min_samples=3,
+    # max_cluster_size=5).fit(x).labels_
+    test "a cluster above the limit with no sub-clusters becomes noise" do
+      model = HDBSCAN.fit(blobs(), min_cluster_size: 3, min_samples: 3, max_cluster_size: 5)
+
+      assert model.labels == Nx.broadcast(Nx.tensor(-1, type: :s32), {18})
+      assert_all_close(model.probabilities, Nx.broadcast(0.0, {18}))
+    end
+
+    test "a limit every cluster fits under changes nothing" do
+      assert HDBSCAN.fit(blobs(), min_cluster_size: 3, min_samples: 3, max_cluster_size: 6) ==
+               HDBSCAN.fit(blobs(), min_cluster_size: 3, min_samples: 3)
+    end
+
+    test "works with jit_apply" do
+      opts = [min_cluster_size: 2, min_samples: 2, max_cluster_size: 5]
+      jitted = Nx.Defn.jit_apply(&HDBSCAN.fit(&1, opts), [blobs()])
+      direct = HDBSCAN.fit(blobs(), opts)
+
+      assert jitted.labels == direct.labels
+      assert_all_close(jitted.probabilities, direct.probabilities, atol: 0.0, rtol: 0.0)
+    end
+  end
+
   describe "errors" do
     test "x must be rank 2" do
       assert_raise ArgumentError,

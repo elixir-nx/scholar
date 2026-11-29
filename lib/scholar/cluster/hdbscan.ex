@@ -67,6 +67,15 @@ defmodule Scholar.Cluster.HDBSCAN do
       more points end up as noise. Defaults to `:min_cluster_size`.
       """
     ],
+    max_cluster_size: [
+      type: {:or, [:pos_integer, nil]},
+      default: nil,
+      doc: """
+      The largest group of points that may be returned as a cluster. A cluster larger than
+      this is replaced by its sub-clusters, or becomes noise if it has none. There is no
+      limit by default.
+      """
+    ],
     metric: [
       type: {:custom, Scholar.Neighbors.Utils, :pairwise_metric, []},
       default: &Scholar.Metrics.Distance.pairwise_euclidean/2,
@@ -166,6 +175,7 @@ defmodule Scholar.Cluster.HDBSCAN do
     fit_n(x,
       min_cluster_size: min_cluster_size,
       min_samples: min_samples,
+      max_cluster_size: opts[:max_cluster_size] || num_samples,
       metric: opts[:metric]
     )
   end
@@ -184,7 +194,8 @@ defmodule Scholar.Cluster.HDBSCAN do
         model.clades,
         model.dissimilarities,
         model.sizes,
-        min_cluster_size: opts[:min_cluster_size]
+        min_cluster_size: opts[:min_cluster_size],
+        max_cluster_size: opts[:max_cluster_size]
       )
 
     %__MODULE__{labels: labels, probabilities: probabilities}
@@ -227,6 +238,7 @@ defmodule Scholar.Cluster.HDBSCAN do
   # count over preallocated tensors, with no recursion and no data dependent control flow.
   defnp extract_clusters(clades, dissimilarities, sizes, opts) do
     min_cluster_size = opts[:min_cluster_size]
+    max_cluster_size = opts[:max_cluster_size]
     {num_merges, _} = Nx.shape(clades)
     n = num_merges + 1
     total = 2 * n - 1
@@ -413,19 +425,21 @@ defmodule Scholar.Cluster.HDBSCAN do
       end
 
     # Pass 3, bottom-up: a cluster is kept only if it is more stable than its descendants
-    # taken together. Ascending id visits children before parents.
+    # taken together and no larger than `max_cluster_size`. Ascending id visits children
+    # before parents.
     selected = is_cluster
     selected = Nx.put_slice(selected, [root], Nx.reshape(Nx.u8(0), {1}))
 
     {selected, _stability, _} =
       while {selected, stability,
-             {is_cluster, cluster_parent,
+             {is_cluster, cluster_parent, sizes,
               subtree = Nx.broadcast(Nx.tensor(0.0, type: Nx.type(stability)), {total}),
               step = Nx.u32(0)}},
             step < total - n do
         c = n + Nx.as_type(step, :s64)
         exists? = is_cluster[c] == 1
-        beaten? = exists? and c != root and subtree[c] > stability[c]
+        too_big? = subtree_size(sizes, c, n) > max_cluster_size
+        beaten? = exists? and c != root and (subtree[c] > stability[c] or too_big?)
 
         selected =
           Nx.indexed_put(
@@ -450,7 +464,7 @@ defmodule Scholar.Cluster.HDBSCAN do
             Nx.reshape(Nx.select(exists? and parent >= 0, stability[c], 0), {1})
           )
 
-        {selected, stability, {is_cluster, cluster_parent, subtree, step + 1}}
+        {selected, stability, {is_cluster, cluster_parent, sizes, subtree, step + 1}}
       end
 
     # Pass 4, top-down: once a cluster is selected none of its descendants may be, and each
