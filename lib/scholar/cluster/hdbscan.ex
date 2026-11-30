@@ -20,7 +20,8 @@ defmodule Scholar.Cluster.HDBSCAN do
        `Scholar.Cluster.Hierarchical`.
 
     4. Condense that hierarchy using `:min_cluster_size` and select the flat clustering
-       that maximises cluster stability (the "excess of mass" criterion).
+       that maximises cluster stability (the "excess of mass" criterion), or the leaves of
+       the condensed hierarchy, depending on `:cluster_selection_method`.
 
   The time complexity is $O(N^2 \\log N)$ for $N$ samples. The space complexity is $O(N^2)$,
   since the mutual reachability is held as a dense matrix.
@@ -65,6 +66,25 @@ defmodule Scholar.Cluster.HDBSCAN do
       The number of samples in a neighbourhood for a point to be considered a core point,
       including the point itself. Larger values make the clustering more conservative, so
       more points end up as noise. Defaults to `:min_cluster_size`.
+      """
+    ],
+    max_cluster_size: [
+      type: {:or, [:pos_integer, nil]},
+      default: nil,
+      doc: """
+      The largest group of points that may be returned as a cluster. A cluster larger than
+      this is replaced by its sub-clusters, or becomes noise if it has none. There is no
+      limit by default. Has no effect with `cluster_selection_method: :leaf`.
+      """
+    ],
+    cluster_selection_method: [
+      type: {:in, [:eom, :leaf]},
+      default: :eom,
+      doc: """
+      How the flat clustering is selected from the condensed hierarchy. `:eom` keeps the
+      clusters that maximise stability, the "excess of mass" criterion. `:leaf` keeps the
+      clusters that have no sub-clusters, which gives more, smaller and more homogeneous
+      clusters.
       """
     ],
     metric: [
@@ -166,6 +186,8 @@ defmodule Scholar.Cluster.HDBSCAN do
     fit_n(x,
       min_cluster_size: min_cluster_size,
       min_samples: min_samples,
+      max_cluster_size: opts[:max_cluster_size] || num_samples,
+      cluster_selection_method: opts[:cluster_selection_method],
       metric: opts[:metric]
     )
   end
@@ -184,7 +206,9 @@ defmodule Scholar.Cluster.HDBSCAN do
         model.clades,
         model.dissimilarities,
         model.sizes,
-        min_cluster_size: opts[:min_cluster_size]
+        min_cluster_size: opts[:min_cluster_size],
+        max_cluster_size: opts[:max_cluster_size],
+        cluster_selection_method: opts[:cluster_selection_method]
       )
 
     %__MODULE__{labels: labels, probabilities: probabilities}
@@ -227,6 +251,7 @@ defmodule Scholar.Cluster.HDBSCAN do
   # count over preallocated tensors, with no recursion and no data dependent control flow.
   defnp extract_clusters(clades, dissimilarities, sizes, opts) do
     min_cluster_size = opts[:min_cluster_size]
+    max_cluster_size = opts[:max_cluster_size]
     {num_merges, _} = Nx.shape(clades)
     n = num_merges + 1
     total = 2 * n - 1
@@ -412,45 +437,63 @@ defmodule Scholar.Cluster.HDBSCAN do
         {stability, {node_cluster, node_fallen, node_lambda, cluster_birth, p + 1}}
       end
 
-    # Pass 3, bottom-up: a cluster is kept only if it is more stable than its descendants
-    # taken together. Ascending id visits children before parents.
+    # Pass 3, bottom-up: with `:eom` a cluster is kept only if it is more stable than its
+    # descendants taken together and no larger than `max_cluster_size`. Ascending id visits
+    # children before parents. With `:leaf` only the clusters without sub-clusters are kept.
     selected = is_cluster
     selected = Nx.put_slice(selected, [root], Nx.reshape(Nx.u8(0), {1}))
 
-    {selected, _stability, _} =
-      while {selected, stability,
-             {is_cluster, cluster_parent,
-              subtree = Nx.broadcast(Nx.tensor(0.0, type: Nx.type(stability)), {total}),
-              step = Nx.u32(0)}},
-            step < total - n do
-        c = n + Nx.as_type(step, :s64)
-        exists? = is_cluster[c] == 1
-        beaten? = exists? and c != root and subtree[c] > stability[c]
+    selected =
+      case opts[:cluster_selection_method] do
+        :eom ->
+          {selected, _stability, _} =
+            while {selected, stability,
+                   {is_cluster, cluster_parent, sizes,
+                    subtree = Nx.broadcast(Nx.tensor(0.0, type: Nx.type(stability)), {total}),
+                    step = Nx.u32(0)}},
+                  step < total - n do
+              c = n + Nx.as_type(step, :s64)
+              exists? = is_cluster[c] == 1
+              too_big? = subtree_size(sizes, c, n) > max_cluster_size
+              beaten? = exists? and c != root and (subtree[c] > stability[c] or too_big?)
 
-        selected =
-          Nx.indexed_put(
-            selected,
-            Nx.reshape(c, {1, 1}),
-            Nx.reshape(Nx.select(beaten?, Nx.u8(0), selected[c]), {1})
-          )
+              selected =
+                Nx.indexed_put(
+                  selected,
+                  Nx.reshape(c, {1, 1}),
+                  Nx.reshape(Nx.select(beaten?, Nx.u8(0), selected[c]), {1})
+                )
 
-        stability =
-          Nx.indexed_put(
-            stability,
-            Nx.reshape(c, {1, 1}),
-            Nx.reshape(Nx.select(beaten?, subtree[c], stability[c]), {1})
-          )
+              stability =
+                Nx.indexed_put(
+                  stability,
+                  Nx.reshape(c, {1, 1}),
+                  Nx.reshape(Nx.select(beaten?, subtree[c], stability[c]), {1})
+                )
 
-        parent = cluster_parent[c]
+              parent = cluster_parent[c]
 
-        subtree =
-          Nx.indexed_add(
-            subtree,
-            Nx.reshape(Nx.max(parent, 0), {1, 1}),
-            Nx.reshape(Nx.select(exists? and parent >= 0, stability[c], 0), {1})
-          )
+              subtree =
+                Nx.indexed_add(
+                  subtree,
+                  Nx.reshape(Nx.max(parent, 0), {1, 1}),
+                  Nx.reshape(Nx.select(exists? and parent >= 0, stability[c], 0), {1})
+                )
 
-        {selected, stability, {is_cluster, cluster_parent, subtree, step + 1}}
+              {selected, stability, {is_cluster, cluster_parent, sizes, subtree, step + 1}}
+            end
+
+          selected
+
+        :leaf ->
+          sub_clusters =
+            Nx.indexed_add(
+              Nx.broadcast(Nx.u32(0), {total}),
+              Nx.new_axis(Nx.max(cluster_parent, 0), -1),
+              Nx.select(is_cluster == 1 and cluster_parent >= 0, Nx.u32(1), Nx.u32(0))
+            )
+
+          Nx.select(sub_clusters == 0, selected, Nx.u8(0))
       end
 
     # Pass 4, top-down: once a cluster is selected none of its descendants may be, and each
