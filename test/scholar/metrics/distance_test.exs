@@ -159,6 +159,110 @@ defmodule Scholar.Metrics.DistanceTest do
     end
   end
 
+  describe "narrow and unsigned integer inputs" do
+    test "pairwise distances match scipy" do
+      x = Nx.tensor([[0, 255, 7], [200, 3, 128], [17, 128, 255]], type: :u8)
+      y = Nx.tensor([[255, 0, 0], [1, 254, 100]], type: :u8)
+
+      assert_all_close(
+        Distance.pairwise_euclidean(x, y),
+        Nx.tensor([
+          [360.6923897173324, 93.01075206662937],
+          [139.34848402476433, 321.5369341148852],
+          [371.5548411742202, 200.39211561336438]
+        ])
+      )
+
+      assert_all_close(
+        Distance.pairwise_euclidean(x),
+        Nx.tensor([
+          [0.0, 343.72227160892555, 279.1451235468748],
+          [343.72227160892555, 0.0, 255.42709331627293],
+          [279.1451235468748, 255.42709331627293, 0.0]
+        ])
+      )
+
+      assert_all_close(
+        Distance.pairwise_squared_euclidean(x, y),
+        Nx.tensor([[130_099, 8651], [19418, 103_386], [138_053, 40157]])
+      )
+
+      assert_all_close(
+        Distance.pairwise_squared_euclidean(x),
+        Nx.tensor([[0, 118_145, 77922], [118_145, 0, 65243], [77922, 65243, 0]])
+      )
+
+      assert_all_close(
+        Distance.pairwise_minkowski(x, y, p: 1),
+        Nx.tensor([[517.0, 95.0], [186.0, 478.0], [621.0, 297.0]])
+      )
+
+      assert_all_close(
+        Distance.pairwise_minkowski(x, y, p: 3),
+        Nx.tensor([
+          [321.2809753777619, 93.00007708013804],
+          [131.29966555771284, 287.3068222134021],
+          [318.00780211069815, 178.9272302855582]
+        ])
+      )
+    end
+
+    test "distances match scipy" do
+      x = Nx.tensor([0, 255, 7, 200], type: :u8)
+      y = Nx.tensor([255, 0, 1, 3], type: :u8)
+
+      assert_all_close(Distance.euclidean(x, y), Nx.tensor(410.96836861247607))
+      assert_all_close(Distance.squared_euclidean(x, y), Nx.tensor(168_895.0))
+      assert_all_close(Distance.manhattan(x, y), Nx.tensor(713.0))
+      assert_all_close(Distance.chebyshev(x, y), Nx.tensor(255.0))
+      assert_all_close(Distance.minkowski(x, y, p: 3), Nx.tensor(344.283576674785))
+      assert_all_close(Distance.cosine(x, y), Nx.tensor(0.9926571021594006))
+
+      x = Nx.tensor([-128, 127, 0], type: :s8)
+      y = Nx.tensor([127, -128, 5], type: :s8)
+
+      assert_all_close(Distance.euclidean(x, y), Nx.tensor(360.65911883661005))
+      assert_all_close(Distance.squared_euclidean(x, y), Nx.tensor(130_075.0))
+      assert_all_close(Distance.manhattan(x, y), Nx.tensor(515.0))
+      assert_all_close(Distance.chebyshev(x, y), Nx.tensor(255.0))
+      assert_all_close(Distance.minkowski(x, y, p: 3), Nx.tensor(321.2802713882787))
+      assert_all_close(Distance.cosine(x, y), Nx.tensor(1.9995850148641787))
+    end
+
+    test "squared distances do not overflow 32 bits" do
+      x = Nx.tensor([[65535, 65535], [0, 0]], type: :u16)
+
+      assert_all_close(
+        Distance.pairwise_squared_euclidean(x),
+        Nx.tensor([[0, 8_589_672_450], [8_589_672_450, 0]], type: :s64)
+      )
+
+      assert_all_close(
+        Distance.pairwise_euclidean(x),
+        Nx.tensor([[0.0, 92680.48581012078], [92680.48581012078, 0.0]])
+      )
+    end
+
+    test "works with jit_apply" do
+      x = Nx.tensor([[0, 255, 7], [200, 3, 128], [17, 128, 255]], type: :u8)
+      y = Nx.tensor([[255, 0, 0], [1, 254, 100]], type: :u8)
+
+      assert_all_close(
+        Nx.Defn.jit_apply(&Distance.pairwise_euclidean/2, [x, y]),
+        Nx.tensor([
+          [360.6923897173324, 93.01075206662937],
+          [139.34848402476433, 321.5369341148852],
+          [371.5548411742202, 200.39211561336438]
+        ])
+      )
+
+      assert_all_close(
+        Nx.Defn.jit_apply(&Distance.manhattan/3, [x[0], y[0], []]),
+        Nx.tensor(517.0)
+      )
+    end
+  end
+
   describe "pairwise distance shapes" do
     test "raises when inputs do not have the same number of features" do
       x = Nx.tensor([[1.0], [2.0]])
