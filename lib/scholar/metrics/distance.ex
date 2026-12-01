@@ -88,6 +88,7 @@ defmodule Scholar.Metrics.Distance do
 
   defnp euclidean_n(x, y, opts) do
     valid_broadcast!(Nx.rank(x), Nx.shape(x), Nx.shape(y))
+    {x, y} = {widen(x), widen(y)}
     diff = x - y
 
     (diff * diff)
@@ -151,6 +152,7 @@ defmodule Scholar.Metrics.Distance do
 
   defnp squared_euclidean_n(x, y, opts) do
     valid_broadcast!(Nx.rank(x), Nx.shape(x), Nx.shape(y))
+    {x, y} = {widen(x), widen(y)}
     diff = x - y
 
     (diff * diff)
@@ -214,6 +216,7 @@ defmodule Scholar.Metrics.Distance do
 
   defnp manhattan_n(x, y, opts) do
     valid_broadcast!(Nx.rank(x), Nx.shape(x), Nx.shape(y))
+    {x, y} = {widen(x), widen(y)}
 
     (x - y)
     |> Nx.abs()
@@ -277,6 +280,7 @@ defmodule Scholar.Metrics.Distance do
 
   defnp chebyshev_n(x, y, opts) do
     valid_broadcast!(Nx.rank(x), Nx.shape(x), Nx.shape(y))
+    {x, y} = {widen(x), widen(y)}
 
     (x - y)
     |> Nx.abs()
@@ -353,8 +357,11 @@ defmodule Scholar.Metrics.Distance do
         euclidean(x, y, axes: opts[:axes])
 
       true ->
+        {x, y} = {widen(x), widen(y)}
+
         (x - y)
         |> Nx.abs()
+        |> to_float()
         |> Nx.pow(p)
         |> Nx.sum(axes: opts[:axes])
         |> Nx.pow(1.0 / p)
@@ -450,6 +457,7 @@ defmodule Scholar.Metrics.Distance do
     cutoff = 10 * Nx.Constants.epsilon(:f64)
 
     opts = keyword!(opts, [:axes])
+    {x, y} = {widen(x), widen(y)}
 
     x_squared = x * x
     y_squared = y * y
@@ -650,11 +658,11 @@ defmodule Scholar.Metrics.Distance do
   # for not-yet-selected exemplars) cannot poison every other row through a
   # shared Inf/NaN mean; subtracting a finite mean from a non-finite row still
   # leaves that row non-finite, same as without centering. Integer inputs are
-  # left untouched since they are already exact and the mean would force a
-  # float promotion.
+  # only widened, not centered, since they are already exact and the mean would
+  # force a float promotion.
   defnp center(x, y) do
     if Nx.Type.integer?(Nx.type(x)) and Nx.Type.integer?(Nx.type(y)) do
-      {x, y}
+      {widen(x), widen(y)}
     else
       mean = finite_mean(x, y)
       {x - mean, y - mean}
@@ -673,7 +681,7 @@ defmodule Scholar.Metrics.Distance do
 
   defnp center(x) do
     if Nx.Type.integer?(Nx.type(x)) do
-      x
+      widen(x)
     else
       x_finite = Nx.all(is_finite(x), axes: [1], keep_axes: true)
       x_safe = Nx.select(Nx.broadcast(x_finite, Nx.shape(x)), x, 0)
@@ -681,6 +689,18 @@ defmodule Scholar.Metrics.Distance do
       sum = Nx.sum(x_safe, axes: [0], keep_axes: true)
       mean = Nx.select(count > 0, sum / Nx.max(count, 1), Nx.tensor(0.0, type: Nx.type(sum)))
       x - mean
+    end
+  end
+
+  # Narrow integers overflow when squared, and unsigned ones also wrap around on x - y.
+  defnp widen(x), do: Nx.as_type(x, widened_type(Nx.type(x)))
+
+  deftransformp widened_type(type) do
+    case type do
+      {:s, 8} -> {:s, 64}
+      {:s, 16} -> {:s, 64}
+      {:u, _} -> {:s, 64}
+      _ -> type
     end
   end
 
