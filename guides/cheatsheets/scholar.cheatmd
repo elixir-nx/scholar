@@ -237,7 +237,7 @@ iex> Gaussian.predict_probability(model, Nx.tensor([[5, 5]]))
 #Nx.Tensor<
   f32[1][2]
   [
-    [0.9999733, 2.7535714e-5]
+    [0.99997246, 2.7535687e-5]
   ]
 >
 ```

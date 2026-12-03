@@ -167,8 +167,8 @@ defmodule Scholar.NaiveBayes.Gaussian do
   """
   defn predict(%__MODULE__{classes: classes} = model, x) do
     check_input(model, x)
-    jll = joint_log_likelihood(model, x)
-    Nx.take(classes, Nx.argmax(jll, axis: 1))
+    scores = centered_joint_log_likelihood(model, x)
+    Nx.take(classes, Nx.argmax(scores, axis: 1))
   end
 
   @doc """
@@ -190,7 +190,7 @@ defmodule Scholar.NaiveBayes.Gaussian do
   """
   defn predict_joint_log_probability(%__MODULE__{} = model, x) do
     check_input(model, x)
-    joint_log_likelihood(model, x)
+    log_likelihood(model, x) + Nx.log(model.class_priors)
   end
 
   @doc """
@@ -212,17 +212,8 @@ defmodule Scholar.NaiveBayes.Gaussian do
   """
   defn predict_log_probability(%__MODULE__{} = model, x) do
     check_input(model, x)
-    jll = joint_log_likelihood(model, x)
-
-    log_proba_x =
-      jll
-      |> Nx.exp()
-      |> Nx.sum(axes: [1])
-      |> Nx.log()
-      |> Nx.new_axis(1)
-      |> Nx.broadcast(jll)
-
-    jll - log_proba_x
+    scores = centered_joint_log_likelihood(model, x)
+    scores - Nx.logsumexp(scores, axes: [1], keep_axes: true)
   end
 
   @doc """
@@ -391,11 +382,22 @@ defmodule Scholar.NaiveBayes.Gaussian do
     {total_mu, total_var}
   end
 
-  defnp joint_log_likelihood(
-          %__MODULE__{class_priors: class_priors, var: var, theta: theta},
-          x
-        ) do
-    joint = Nx.log(class_priors)
+  defnp centered_joint_log_likelihood(model, x) do
+    likelihood = log_likelihood(model, x)
+
+    likelihood =
+      Nx.select(
+        Nx.broadcast(model.class_priors == 0, likelihood),
+        Nx.Constants.neg_infinity(Nx.type(likelihood)),
+        likelihood
+      )
+
+    # Center before adding the log priors, which may be smaller than one ULP of a tail score.
+    offset = stop_grad(Nx.reduce_max(likelihood, axes: [1], keep_axes: true))
+    likelihood - offset + Nx.log(model.class_priors)
+  end
+
+  defnp log_likelihood(%__MODULE__{var: var, theta: theta}, x) do
     {num_classes, num_features} = Nx.shape(theta)
     {samples_x, _} = Nx.shape(x)
 
@@ -420,7 +422,7 @@ defmodule Scholar.NaiveBayes.Gaussian do
 
     n2 = -0.5 * Nx.sum((x_broadcast - theta_broadcast) ** 2 / var_broadcast, axes: [2])
 
-    Nx.transpose(n1 + n2) + joint
+    Nx.transpose(n1 + n2)
   end
 
   defnp mean_masked(t, mask) do

@@ -342,6 +342,39 @@ defmodule Scholar.NaiveBayes.GaussianTest do
     end
   end
 
+  describe "posterior probabilities" do
+    test "normalizes equal tail likelihoods independently for each sample" do
+      for type <- [:f32, :f64] do
+        x = Nx.tensor([[-1], [1], [-1], [1]], type: type)
+        model = Gaussian.fit(x, Nx.tensor([0, 0, 1, 1]), num_classes: 2)
+        samples = Nx.tensor([[0], [50], [100_000]], type: type)
+
+        assert_all_close(Gaussian.predict_probability(model, samples), Nx.broadcast(0.5, {3, 2}))
+
+        assert_all_close(
+          Gaussian.predict_log_probability(model, samples),
+          Nx.broadcast(:math.log(0.5), {3, 2})
+        )
+      end
+    end
+
+    test "ignores zero-prior classes when choosing the centering offset" do
+      x = Nx.tensor([[-1], [1], [99999], [100_001]], type: :f32)
+      model = Gaussian.fit(x, Nx.tensor([0, 0, 1, 1]), num_classes: 2, priors: [1.0, 0.0])
+      scores = Gaussian.predict_probability(model, Nx.tensor([[100_000]]))
+      assert_all_close(scores, Nx.tensor([[1.0, 0.0]]))
+    end
+
+    test "retains unequal priors when both log likelihoods have a large common offset" do
+      x = Nx.tensor([[-1], [1], [-1], [1]], type: :f32)
+      model = Gaussian.fit(x, Nx.tensor([0, 0, 1, 1]), num_classes: 2, priors: [0.25, 0.75])
+      samples = Nx.tensor([[100_000]], type: :f32)
+
+      assert_all_close(Gaussian.predict_probability(model, samples), Nx.tensor([[0.25, 0.75]]))
+      assert Nx.to_flat_list(Gaussian.predict(model, samples)) == [1]
+    end
+  end
+
   describe "errors" do
     test "wrong input rank" do
       assert_raise ArgumentError,
