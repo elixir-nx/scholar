@@ -342,6 +342,41 @@ defmodule Scholar.NaiveBayes.GaussianTest do
     end
   end
 
+  describe "joint log probability" do
+    test "keeps finite log densities for large f64 variances and residuals" do
+      # The normalization and the quadratic term can overflow independently.
+      model =
+        Gaussian.fit(Nx.f64([[-1], [1], [-1], [1]]), Nx.tensor([0, 0, 1, 1]), num_classes: 2)
+
+      model = %{model | var: Nx.f64([[1.0e300], [1.0e308]])}
+      x = Nx.f64([[0], [1.0e155]])
+      prior = Nx.f64(:math.log(0.5))
+
+      expected =
+        Nx.add(
+          Nx.f64([
+            [-346.3067024823115, -355.5170428542877],
+            [-5_000_000_346.306703, -405.5170428542877]
+          ]),
+          prior
+        )
+
+      assert_all_close(Gaussian.predict_joint_log_probability(model, x), expected,
+        atol: 1.0e-12,
+        rtol: 1.0e-14
+      )
+    end
+
+    test "scales opposite large observations and means before taking their difference" do
+      model =
+        Gaussian.fit(Nx.f64([[-1], [1]]), Nx.tensor([0, 0]), num_classes: 1)
+
+      model = %{model | theta: Nx.f64([[-9.1e307]]), var: Nx.f64([[1.0e308]])}
+      result = Gaussian.predict_joint_log_probability(model, Nx.f64([[9.1e307]]))
+      assert_all_close(result, Nx.f64([[-1.6562e308]]), atol: 0.0, rtol: 1.0e-14)
+    end
+  end
+
   describe "errors" do
     test "wrong input rank" do
       assert_raise ArgumentError,

@@ -183,8 +183,8 @@ defmodule Scholar.NaiveBayes.Gaussian do
       #Nx.Tensor<
         f32[2][3]
         [
-          [-1.8222223e9, -1.8222222e9, -9.023577],
-          [-399999970.0, -5.733333e9, -7.2457995]
+          [-1.8222223e9, -1.8222222e9, -9.023579],
+          [-4e8, -5.7333335e9, -7.2458]
         ]
       >
   """
@@ -206,7 +206,7 @@ defmodule Scholar.NaiveBayes.Gaussian do
         f32[2][3]
         [
           [-1.8222223e9, -1.8222222e9, 0.0],
-          [-399999970.0, -5.733333e9, 0.0]
+          [-4e8, -5.7333335e9, 0.0]
         ]
       >
   """
@@ -400,7 +400,7 @@ defmodule Scholar.NaiveBayes.Gaussian do
     {samples_x, _} = Nx.shape(x)
 
     n1 =
-      (-0.5 * Nx.sum(Nx.log(2.0 * Nx.Constants.pi() * var), axes: [1]))
+      (-0.5 * Nx.sum(Nx.log(2.0 * Nx.Constants.pi(Nx.type(var))) + Nx.log(var), axes: [1]))
       |> Nx.new_axis(1)
       |> Nx.broadcast({num_classes, samples_x})
 
@@ -414,11 +414,10 @@ defmodule Scholar.NaiveBayes.Gaussian do
       Nx.new_axis(theta, 1)
       |> Nx.broadcast(broadcast_shape)
 
-    var_broadcast =
-      Nx.new_axis(var, 1)
-      |> Nx.broadcast(broadcast_shape)
-
-    n2 = -0.5 * Nx.sum((x_broadcast - theta_broadcast) ** 2 / var_broadcast, axes: [2])
+    sigma = Nx.new_axis(Nx.sqrt(var), 1)
+    # Half the difference can be represented even for opposite large observations and means.
+    z = 2.0 * ((0.5 * x_broadcast - 0.5 * theta_broadcast) / sigma)
+    n2 = Nx.sum(-0.5 * z * z, axes: [2])
 
     Nx.transpose(n1 + n2) + joint
   end
