@@ -214,7 +214,14 @@ defmodule Scholar.NaiveBayes.Gaussian do
   defn predict_log_probability(%__MODULE__{} = model, x) do
     check_input(model, x)
     scores = center_classes(centered_joint_log_likelihood(model, x))
-    scores - Nx.log(Nx.sum(Nx.exp(scores), axes: [1], keep_axes: true))
+
+    log_normalizer =
+      scores
+      |> Nx.exp()
+      |> Nx.sum(axes: [1], keep_axes: true)
+      |> Nx.log()
+
+    scores - log_normalizer
   end
 
   @doc """
