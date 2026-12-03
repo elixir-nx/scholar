@@ -365,6 +365,36 @@ defmodule Scholar.NaiveBayes.GaussianTest do
       assert_all_close(scores, Nx.tensor([[1.0, 0.0]]))
     end
 
+    test "retains variances and priors when the quadratic terms share a large offset" do
+      x = Nx.f32([[999_999], [1_000_001], [1_999_998], [2_000_002]])
+
+      model =
+        Gaussian.fit(x, Nx.tensor([0, 0, 1, 1]),
+          num_classes: 2,
+          priors: [0.25, 0.75],
+          var_smoothing: 0.0
+        )
+
+      # Both classes are one million standard deviations away.
+      # The posterior odds are (0.25 / 1) : (0.75 / 2).
+      samples = Nx.f32([[0]])
+      assert_all_close(Gaussian.predict_probability(model, samples), Nx.f32([[0.4, 0.6]]))
+    end
+
+    test "retains a small likelihood difference with a large common normalizer" do
+      x = Nx.broadcast(Nx.f32([[-1024], [1024], [-1023.5], [1024.5]]), {4, 256})
+      model = Gaussian.fit(x, Nx.tensor([0, 0, 1, 1]), num_classes: 2, var_smoothing: 0.0)
+      samples = Nx.broadcast(0.0, {1, 256})
+
+      # Each feature contributes 0.5 * (0.5 / 1024)^2 to the log odds.
+      p = 1 / (1 + :math.exp(-1 / 32768))
+
+      assert_all_close(Gaussian.predict_probability(model, samples), Nx.f32([[p, 1 - p]]),
+        atol: 1.0e-7,
+        rtol: 0.0
+      )
+    end
+
     test "retains unequal priors when both log likelihoods have a large common offset" do
       x = Nx.tensor([[-1], [1], [-1], [1]], type: :f32)
       model = Gaussian.fit(x, Nx.tensor([0, 0, 1, 1]), num_classes: 2, priors: [0.25, 0.75])
