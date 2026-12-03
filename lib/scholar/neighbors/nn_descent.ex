@@ -171,424 +171,19 @@ defmodule Scholar.Neighbors.NNDescent do
      Nx.broadcast(Nx.s8(1), {num_samples, num_neighbors})}
   end
 
-  # Returns the size of the heap for each row in the indices tensor.
-  # By size of the heap we mean the number of indices that are not -1.
-  defnp get_size_vectorized(indices, num_neighbors) do
-    indices =
-      Nx.concatenate(
-        [indices == Nx.s64(-1), Nx.broadcast(Nx.u8(1), {Nx.axis_size(indices, 0), 1})],
-        axis: 1
-      )
-
-    num_neighbors - Nx.argmax(indices, axis: 1)
-  end
-
-  defn in1d(tensor1, tensor2) do
-    order1 = Nx.argsort(tensor1)
-    tensor1 = Nx.take(tensor1, order1)
-    tensor2 = Nx.sort(tensor2)
-
-    is_in = Nx.broadcast(Nx.u8(0), Nx.shape(tensor1))
-
-    # binsearch which checks if the elements of tensor1 are in tensor2
-    {is_in, _} =
-      while {is_in, {tensor1, tensor2, prev = Nx.s32(-1), i = Nx.u32(0)}}, i < Nx.size(tensor1) do
-        if i > 0 and prev == tensor1[i] do
-          is_in = Nx.indexed_put(is_in, Nx.new_axis(i, 0), is_in[i - 1])
-          {is_in, {tensor1, tensor2, prev, i + 1}}
-        else
-          {found?, _} =
-            while {stop = Nx.u8(0),
-                   {tensor1, tensor2, left = Nx.s32(0), right = Nx.s32(Nx.size(tensor2) - 1), i}},
-                  left <= right and not stop do
-              mid = div(left + right, 2)
-
-              if tensor1[i] == tensor2[mid] do
-                {Nx.u8(1), {tensor1, tensor2, left, right, i}}
-              else
-                if tensor1[i] < tensor2[mid] do
-                  {Nx.u8(0), {tensor1, tensor2, left, mid - 1, i}}
-                else
-                  {Nx.u8(0), {tensor1, tensor2, mid + 1, right, i}}
-                end
-              end
-            end
-
-          is_in = Nx.indexed_put(is_in, Nx.new_axis(i, 0), found?)
-          prev = tensor1[i]
-          {is_in, {tensor1, tensor2, prev, i + 1}}
-        end
-      end
-
-    Nx.take(is_in, order1)
-  end
-
-  defnp unique_random_sample(key, shape, opts \\ []) do
-    final_samples = Nx.broadcast(0, shape)
-
-    {final_samples, key, _} =
-      while {final_samples, key, i = Nx.u32(0)}, i < elem(shape, 0) do
-        {samples, key} = Nx.Random.randint(key, 0, opts[:maxval], shape: {elem(shape, 1)})
-        samples = Nx.sort(samples)
-        discard = Nx.broadcast(Nx.u8(0), {elem(shape, 1)})
-        discard = Nx.put_slice(discard, [0], Nx.diff(samples) == Nx.u8(0))
-
-        {samples, key, _, _} =
-          while {samples, key, j = 0, discard}, Nx.any(discard) do
-            {new_samples, key} = Nx.Random.randint(key, 0, opts[:maxval], shape: {elem(shape, 1)})
-
-            new_samples = Nx.sort(new_samples)
-            diff_new_samples = Nx.broadcast(Nx.u8(0), {elem(shape, 1)})
-
-            diff_new_samples =
-              Nx.put_slice(diff_new_samples, [0], Nx.diff(new_samples) == 0)
-
-            in_samples = Scholar.Neighbors.NNDescent.in1d(new_samples, samples)
-
-            to_take = in_samples or diff_new_samples
-            ord = Nx.argsort(to_take)
-            new_samples = Nx.take(new_samples, ord)
-            to_take = not Nx.take(to_take, ord)
-
-            ord1 = Nx.argsort(discard, direction: :desc)
-            samples = Nx.take(samples, ord1)
-
-            samples =
-              Nx.select(
-                to_take,
-                new_samples,
-                samples
-              )
-
-            samples = Nx.sort(samples)
-            discard = Nx.put_slice(discard, [0], Nx.diff(samples) == 0)
-            {samples, key, j + 1, discard}
-          end
-
-        final_samples = Nx.put_slice(final_samples, [i, 0], Nx.new_axis(samples, 0))
-        {final_samples, key, i + 1}
-      end
-
-    {final_samples, key}
-  end
-
-  # Initializes the graph with random neighbors.
-  defnp init_random(data, curr_graph, key, opts) do
-    num_neighbors = opts[:num_neighbors]
-    {indices, keys, flags} = curr_graph
-    num_heaps = Nx.axis_size(indices, 0)
-
-    missing = get_size_vectorized(indices, num_neighbors)
-
-    {random_indices, new_key} =
-      unique_random_sample(key, {num_heaps, num_neighbors}, maxval: num_heaps)
-
-    d =
-      handle_dist(
-        Nx.take(data, Nx.iota({num_heaps, num_neighbors}, axis: 0)),
-        Nx.take(data, random_indices),
-        metric: opts[:metric],
-        axes: [-1]
-      )
-
-    {{indices, keys, flags}, _} =
-      while {{indices, keys, flags}, {index0 = Nx.u32(0), data, missing, random_indices, d}},
-            index0 < num_heaps do
-        {{indices, keys, flags}, _} =
-          while {{indices, keys, flags},
-                 {index0, j = Nx.u32(0), data, missing, random_indices, d}},
-                j < missing[index0] do
-            {add_neighbor(
-               {indices, keys, flags},
-               index0,
-               random_indices[[index0, j]],
-               d[[index0, j]],
-               Nx.s8(1)
-             ), {index0, j + 1, data, missing, random_indices, d}}
-          end
-
-        {{indices, keys, flags}, {index0 + 1, data, missing, random_indices, d}}
-      end
-
-    {{indices, keys, flags}, new_key}
-  end
-
-  # Adds node as its own neighbor with distance 0.
-  defnp add_zero_nodes(curr_graph) do
-    {indices, keys, flags} = curr_graph
-    {num_heaps, num_nodes} = Nx.shape(indices)
-
-    {indices_vectorized_axes, keys_vectorized_axes, flags_vectorized_axes} =
-      {indices.vectorized_axes, keys.vectorized_axes, flags.vectorized_axes}
-
-    iota = Nx.revectorize(Nx.iota({num_heaps}), [x: :auto], target_shape: {})
-
-    indices = Nx.revectorize(indices, [x: num_heaps], target_shape: {Nx.axis_size(indices, -1)})
-    keys = Nx.revectorize(keys, [x: num_heaps], target_shape: {Nx.axis_size(keys, -1)})
-    flags = Nx.revectorize(flags, [x: num_heaps], target_shape: {Nx.axis_size(flags, -1)})
-
-    [iota, zero_node, new_flag, indices, keys, flags] =
-      Nx.broadcast_vectors([
-        iota,
-        Nx.tensor(0.0, type: to_float_type(keys)),
-        Nx.u8(1),
-        indices,
-        keys,
-        flags
-      ])
-
-    {indices, keys, flags} =
-      add_neighbor_vectorized({indices, keys, flags}, iota, zero_node, new_flag, num_nodes)
-
-    {Nx.revectorize(indices, indices_vectorized_axes, target_shape: {num_heaps, num_nodes}),
-     Nx.revectorize(keys, keys_vectorized_axes, target_shape: {num_heaps, num_nodes}),
-     Nx.revectorize(flags, flags_vectorized_axes, target_shape: {num_heaps, num_nodes})}
-  end
-
-  # Updates the nearest neighbor graph using random projection forest.
-
-  # This function updates the nearest neighbor graph by incorporating the
-  # information from the random projection forest
-  defnp update_by_forest(data, curr_graph, forest, opts) do
-    leaves = Scholar.Neighbors.RandomProjectionForest.get_leaves(forest, data)
-
-    num_leaves = Nx.axis_size(leaves, 0)
-    leaf_size = Nx.axis_size(leaves, 1)
-    {indices, keys, flags} = curr_graph
-
-    {curr_graph, _} =
-      while {{indices, keys, flags}, {i = Nx.u32(0), data, leaves}},
-            i < num_leaves do
-        {{indices, keys, flags}, _} =
-          while {{indices, keys, flags}, {i, j = Nx.u32(0), data, leaves, stop = Nx.u8(0)}},
-                j < leaf_size and not stop do
-            index0 = leaves[[i, j]]
-
-            if index0 != -1 do
-              {{indices, keys, flags}, _} =
-                while {{indices, keys, flags},
-                       {i, j, k = j + 1, index0, data, leaves, stop_inner = Nx.u8(0)}},
-                      k < leaf_size and not stop_inner do
-                  index1 = leaves[[i, k]]
-
-                  if index1 != -1 do
-                    d = handle_dist(data[index0], data[index1], opts)
-
-                    {indices, keys, flags} =
-                      if d < keys[[index0, 0]] or d < keys[[index1, 0]] do
-                        add_neighbor({indices, keys, flags}, index0, index1, d, Nx.s8(1))
-                      else
-                        {indices, keys, flags}
-                      end
-
-                    {{indices, keys, flags}, {i, j, k + 1, index0, data, leaves, Nx.u8(0)}}
-                  else
-                    {{indices, keys, flags}, {i, j, k + 1, index0, data, leaves, Nx.u8(1)}}
-                  end
-                end
-
-              {{indices, keys, flags}, {i, j + 1, data, leaves, Nx.u8(0)}}
-            else
-              {{indices, keys, flags}, {i, j + 1, data, leaves, Nx.u8(1)}}
-            end
-          end
-
-        {{indices, keys, flags}, {i + 1, data, leaves}}
-      end
-
-    curr_graph
-  end
-
-  # Builds a heap of candidate neighbors for nearest neighbor descent.
-
-  # For each vertex, the candidate neighbors include any current neighbors and
-  # any vertices that have the vertex as one of their nearest neighbors.
-  defnp sample_candidate(curr_graph, new_candidates, old_candidates, rng_key) do
-    {indices, keys, flags} = curr_graph
-    {num_heaps, num_nodes} = Nx.shape(indices)
-
-    {{{indices, keys, flags}, new_candidates, old_candidates, rng_key}, _} =
-      while {{{indices, keys, flags}, new_candidates, old_candidates, rng_key}, i = Nx.s64(0)},
-            i < num_heaps do
-        {{{indices, keys, flags}, new_candidates, old_candidates, rng_key}, _} =
-          while {{{indices, keys, flags}, new_candidates, old_candidates, rng_key},
-                 {j = Nx.s64(0), i}},
-                j < num_nodes do
-            index1 = indices[[i, j]]
-            flag = flags[[i, j]]
-
-            if index1 == Nx.s64(-1) do
-              {{{indices, keys, flags}, new_candidates, old_candidates, rng_key}, {j + 1, i}}
-            else
-              {priority, new_rng_key} =
-                Nx.Random.randint(rng_key, 1, Nx.Constants.max(:s64), type: :s64)
-
-              if flag == Nx.u8(1) do
-                new_candidates = add_neighbor(new_candidates, i, index1, priority, Nx.s8(-1))
-                new_candidates = add_neighbor(new_candidates, index1, i, priority, Nx.s8(-1))
-
-                {{{indices, keys, flags}, new_candidates, old_candidates, new_rng_key},
-                 {j + 1, i}}
-              else
-                old_candidates = add_neighbor(old_candidates, i, index1, priority, Nx.s8(-1))
-                old_candidates = add_neighbor(old_candidates, index1, i, priority, Nx.s8(-1))
-
-                {{{indices, keys, flags}, new_candidates, old_candidates, new_rng_key},
-                 {j + 1, i}}
-              end
-            end
-          end
-
-        {{{indices, keys, flags}, new_candidates, old_candidates, rng_key}, i + 1}
-      end
-
-    {new_candidates_indices, _new_candidates_keys, _new_candidates_flags} = new_candidates
-    new_candidates_num_nodes = Nx.axis_size(new_candidates_indices, 1)
-
-    {{{indices, keys, flags}, _new_candidates_indices}, _} =
-      while {{{indices, keys, flags}, new_candidates_indices}, i = Nx.s64(0)}, i < num_heaps do
-        {{{indices, keys, flags}, new_candidates_indices}, _} =
-          while {{{indices, keys, flags}, new_candidates_indices}, {j = Nx.s64(0), i}},
-                j < num_nodes do
-            index1 = indices[[i, j]]
-            stop = Nx.u8(0)
-
-            {{{indices, keys, flags}, new_candidates_indices}, _} =
-              while {{{indices, keys, flags}, new_candidates_indices},
-                     {stop, index1, k = Nx.s64(0), i, j}},
-                    k < new_candidates_num_nodes and not stop do
-                {{indices, keys, flags}, stop} =
-                  if new_candidates_indices[[i, k]] == index1 do
-                    flags =
-                      Nx.indexed_put(
-                        flags,
-                        Nx.concatenate([Nx.new_axis(i, 0), Nx.new_axis(j, 0)]),
-                        Nx.s8(0)
-                      )
-
-                    {{indices, keys, flags}, Nx.u8(1)}
-                  else
-                    {{indices, keys, flags}, Nx.u8(0)}
-                  end
-
-                {{{indices, keys, flags}, new_candidates_indices}, {stop, index1, k + 1, i, j}}
-              end
-
-            {{{indices, keys, flags}, new_candidates_indices}, {j + 1, i}}
-          end
-
-        {{{indices, keys, flags}, new_candidates_indices}, i + 1}
-      end
-
-    {{indices, keys, flags}, new_candidates, old_candidates, rng_key}
-  end
-
-  # This function generates potential nearest neighbor updates, which are
-  # objects containing two identifiers that identify nodes and their
-  # corresponding distance.
-  defnp generate_graph_updates(
-          data,
-          curr_graph,
-          new_candidate_neighbors,
-          old_candidate_neighbors,
-          opts
-        ) do
-    {_indices, keys, _flags} = curr_graph
-
-    {old_candidates_indices, _old_candidates_keys, _old_candidates_flags} =
-      old_candidate_neighbors
-
-    {new_candidates_indices, _new_candidates_keys, _new_candidates_flags} =
-      new_candidate_neighbors
-
-    {size_new, new_candidates_num_nodes} = Nx.shape(new_candidates_indices)
-    old_candidates_num_nodes = Nx.axis_size(old_candidates_indices, 1)
-    cnt_updates = Nx.s64(0)
-
-    {{_keys, _new_candidates_indices, _old_candidates_indices, curr_graph, cnt_updates}, _} =
-      while {{keys, new_candidates_indices, old_candidates_indices, curr_graph, cnt_updates},
-             {i = Nx.s64(0), data}},
-            i < size_new do
-        {{_, _, _, curr_graph, cnt_updates}, _} =
-          while {{keys, new_candidates_indices, old_candidates_indices, curr_graph, cnt_updates},
-                 {j = Nx.s64(0), data, i}},
-                j < new_candidates_num_nodes do
-            index0 = new_candidates_indices[[i, j]]
-
-            if index0 == Nx.s64(-1) do
-              {{keys, new_candidates_indices, old_candidates_indices, curr_graph, cnt_updates},
-               {j + 1, data, i}}
-            else
-              {{keys, new_candidates_indices, old_candidates_indices, curr_graph, cnt_updates}, _} =
-                while {{keys, new_candidates_indices, old_candidates_indices, curr_graph,
-                        cnt_updates}, {k = j + 1, data, i, j, index0}},
-                      k < new_candidates_num_nodes do
-                  index1 = new_candidates_indices[[i, k]]
-
-                  if index1 == Nx.s64(-1) do
-                    {{keys, new_candidates_indices, old_candidates_indices, curr_graph,
-                      cnt_updates}, {k + 1, data, i, j, index0}}
-                  else
-                    d = handle_dist(data[index0], data[index1], metric: opts[:metric])
-
-                    {curr_graph, cnt_updates} =
-                      if d < keys[[index0, 0]] or d < keys[[index1, 0]] do
-                        {add_neighbor(curr_graph, index0, index1, d, Nx.s8(1)), cnt_updates + 1}
-                      else
-                        {curr_graph, cnt_updates}
-                      end
-
-                    {{keys, new_candidates_indices, old_candidates_indices, curr_graph,
-                      cnt_updates}, {k + 1, data, i, j, index0}}
-                  end
-                end
-
-              {{keys, new_candidates_indices, old_candidates_indices, curr_graph, cnt_updates}, _} =
-                while {{keys, new_candidates_indices, old_candidates_indices, curr_graph,
-                        cnt_updates}, {k = Nx.s64(0), data, i, index0}},
-                      k < old_candidates_num_nodes do
-                  index1 = old_candidates_indices[[i, k]]
-
-                  if index1 == Nx.s64(-1) do
-                    {{keys, new_candidates_indices, old_candidates_indices, curr_graph,
-                      cnt_updates}, {k + 1, data, i, index0}}
-                  else
-                    d = handle_dist(data[index0], data[index1], metric: opts[:metric])
-
-                    {curr_graph, cnt_updates} =
-                      if d < keys[[index0, 0]] or d < keys[[index1, 0]] do
-                        {add_neighbor(curr_graph, index0, index1, d, Nx.s8(1)), cnt_updates + 1}
-                      else
-                        {curr_graph, cnt_updates}
-                      end
-
-                    {{keys, new_candidates_indices, old_candidates_indices, curr_graph,
-                      cnt_updates}, {k + 1, data, i, index0}}
-                  end
-                end
-
-              {{keys, new_candidates_indices, old_candidates_indices, curr_graph, cnt_updates},
-               {j + 1, data, i}}
-            end
-          end
-
-        {{keys, new_candidates_indices, old_candidates_indices, curr_graph, cnt_updates},
-         {i + 1, data}}
-      end
-
-    {curr_graph, cnt_updates}
-  end
+  # Upper bound on the number of elements gathered at once to compute distances.
+  @block_elements 2 ** 24
 
   # This function applies the NN-descent algorithm to construct an approximate
-  # nearest neighbor graph. It iteratively refines the graph by exploring
-  # neighbor candidates and updating the graph connections based on the
-  # distances between nodes. The algorithm aims to find a graph that represents
-  # the nearest neighbor relationships in the data.
+  # nearest neighbor graph. Every iteration samples new and old candidates for
+  # each point among its forward and reverse neighbors, and then each point pulls
+  # the candidates of its candidates into its own list of neighbors. All points
+  # are updated at once, in blocks of rows.
   defnp nn_descent(data, key, opts \\ []) do
-    curr_graph = initialize_graph(data, opts)
-    num_neighbors = min(opts[:num_neighbors], Nx.axis_size(data, 0))
+    num_samples = Nx.axis_size(data, 0)
+    num_neighbors = opts[:num_neighbors]
 
-    {curr_graph, forest} =
+    {forest, init_proposals} =
       if opts[:tree_init?] do
         forest =
           RandomProjectionForest.fit(data,
@@ -598,65 +193,251 @@ defmodule Scholar.Neighbors.NNDescent do
             num_neighbors: opts[:num_neighbors]
           )
 
-        {update_by_forest(data, curr_graph, forest, opts), forest}
+        leaves = RandomProjectionForest.get_leaves(forest, data) |> Nx.as_type(:s64)
+        {forest, leaves}
       else
-        {curr_graph, Nx.tensor(:nan)}
+        {Nx.tensor(:nan), Nx.broadcast(Nx.s64(-1), {num_samples, 1})}
       end
 
-    {curr_graph, key} =
-      if num_neighbors > 1 do
-        init_random(data, curr_graph, key, opts)
-      else
-        {curr_graph, key}
-      end
+    {random, key} =
+      Nx.Random.randint(key, 0, num_samples, shape: {num_samples, num_neighbors}, type: :s64)
+
+    init_proposals = Nx.concatenate([init_proposals, random], axis: 1)
+    {curr_graph, _} = update_graph(data, initialize_graph(data, opts), init_proposals, opts)
 
     max_iters = opts[:max_iterations]
     tol = opts[:tol]
-    max_candidates = opts[:max_candidates]
-    num_samples = Nx.axis_size(data, 0)
-    stop = Nx.u8(0)
 
     {{curr_graph, _i}, _} =
-      while {{curr_graph, i = Nx.u64(0)}, {stop, key, data}},
+      while {{curr_graph, i = Nx.u64(0)}, {stop = Nx.u8(0), key, data}},
             i < max_iters and not stop do
-        new_candidates =
-          {Nx.broadcast(Nx.s64(-1), {num_samples, max_candidates}),
-           Nx.broadcast(Nx.Constants.max_finite(:s64), {num_samples, max_candidates}),
-           Nx.broadcast(Nx.s8(0), {num_samples, max_candidates})}
+        {indices, keys, flags} = curr_graph
+        {new_candidates, old_candidates, key} = sample_candidates(curr_graph, key, opts)
 
-        old_candidates =
-          {Nx.broadcast(Nx.s64(-1), {num_samples, max_candidates}),
-           Nx.broadcast(Nx.Constants.max_finite(:s64), {num_samples, max_candidates}),
-           Nx.broadcast(Nx.s8(0), {num_samples, max_candidates})}
+        # neighbors sampled as new candidates are not new anymore
+        sampled =
+          Nx.any(Nx.new_axis(indices, 2) == Nx.new_axis(new_candidates, 1), axes: [2])
 
-        {curr_graph, new_candidates, old_candidates, key} =
-          sample_candidate(curr_graph, new_candidates, old_candidates, key)
+        curr_graph = {indices, keys, Nx.as_type(flags and not sampled, Nx.type(flags))}
 
-        {curr_graph, update_index} =
-          generate_graph_updates(data, curr_graph, new_candidates, old_candidates, opts)
+        {curr_graph, num_updates} =
+          local_join(data, curr_graph, new_candidates, old_candidates, opts)
 
-        stop =
-          if update_index < tol * num_samples * num_neighbors do
-            Nx.u8(1)
-          else
-            Nx.u8(0)
-          end
-
+        stop = num_updates < tol * num_samples * min(num_neighbors, num_samples)
         {{curr_graph, i + 1}, {stop, key, data}}
       end
 
-    {indices, dists, _flags} = add_zero_nodes(curr_graph)
-    ord = Nx.argsort(dists, axis: 1, stable: true)
+    {indices, keys, _flags} = curr_graph
+    self = Nx.iota({num_samples, 1}, type: :s64)
+    zero = Nx.broadcast(Nx.tensor(0, type: Nx.type(keys)), {num_samples, 1})
 
     %__MODULE__{
-      nearest_neighbors: Nx.take_along_axis(indices, ord, axis: 1),
-      distances: Nx.take_along_axis(dists, ord, axis: 1),
+      nearest_neighbors: Nx.concatenate([self, indices], axis: 1)[[.., 0..(num_neighbors - 1)]],
+      distances: Nx.concatenate([zero, keys], axis: 1)[[.., 0..(num_neighbors - 1)]],
       forest: forest,
       train_data: data,
       is_forest_computed?: opts[:tree_init?],
       metric: opts[:metric]
     }
   end
+
+  # Merges the proposed neighbors (-1 for none) of every point into the graph.
+  defnp update_graph(data, curr_graph, proposals, opts) do
+    {num_samples, num_proposals} = Nx.shape(proposals)
+    block_size = block_size(data, num_proposals)
+
+    {{curr_graph, num_updates}, _} =
+      while {{curr_graph, num_updates = Nx.s64(0)}, {data, proposals, i = Nx.s64(0)}},
+            i < ceil_div(num_samples, block_size) do
+        start = Nx.min(i * block_size, num_samples - block_size)
+        block = Nx.slice_along_axis(proposals, start, block_size, axis: 0)
+        {curr_graph, block_updates} = update_rows(data, curr_graph, start, block, opts)
+        {{curr_graph, num_updates + block_updates}, {data, proposals, i + 1}}
+      end
+
+    {curr_graph, num_updates}
+  end
+
+  # For every point a, proposes every b that is a candidate of a candidate u of a,
+  # as long as u is a new candidate of a or b is a new candidate of u.
+  defnp local_join(data, curr_graph, new_candidates, old_candidates, opts) do
+    {num_samples, max_candidates} = Nx.shape(new_candidates)
+    candidates = Nx.concatenate([new_candidates, old_candidates], axis: 1)
+
+    new? =
+      Nx.concatenate(
+        [
+          Nx.broadcast(Nx.u8(1), {num_samples, max_candidates}),
+          Nx.broadcast(Nx.u8(0), {num_samples, max_candidates})
+        ],
+        axis: 1
+      )
+
+    num_proposals = 4 * max_candidates * max_candidates
+    block_size = block_size(data, num_proposals)
+
+    {{curr_graph, num_updates}, _} =
+      while {{curr_graph, num_updates = Nx.s64(0)}, {data, candidates, new?, i = Nx.s64(0)}},
+            i < ceil_div(num_samples, block_size) do
+        start = Nx.min(i * block_size, num_samples - block_size)
+        block = Nx.slice_along_axis(candidates, start, block_size, axis: 0)
+        block_new? = Nx.slice_along_axis(new?, start, block_size, axis: 0)
+        second = Nx.take(candidates, Nx.max(block, 0))
+        second_new? = Nx.take(new?, Nx.max(block, 0))
+
+        use? =
+          Nx.new_axis(block != -1, 2) and second != -1 and
+            (Nx.new_axis(block_new?, 2) or second_new?)
+
+        proposals = Nx.select(use?, second, -1) |> Nx.reshape({block_size, num_proposals})
+        {curr_graph, block_updates} = update_rows(data, curr_graph, start, proposals, opts)
+        {{curr_graph, num_updates + block_updates}, {data, candidates, new?, i + 1}}
+      end
+
+    {curr_graph, num_updates}
+  end
+
+  # Merges proposals into the rows of the graph from start on. Each row drops itself and
+  # duplicates and keeps its closest neighbors. Returns how many proposals were added.
+  defnp update_rows(data, curr_graph, start, proposals, opts) do
+    {indices, keys, flags} = curr_graph
+    {block_size, num_proposals} = Nx.shape(proposals)
+    num_neighbors = Nx.axis_size(indices, 1)
+    rows = Nx.iota({block_size, 1}, type: :s64) + start
+
+    proposal_keys =
+      handle_dist(
+        Nx.broadcast(Nx.take(data, rows), {block_size, num_proposals, Nx.axis_size(data, 1)}),
+        Nx.take(data, Nx.max(proposals, 0)),
+        metric: opts[:metric],
+        axes: [-1]
+      )
+      |> Nx.as_type(Nx.type(keys))
+
+    proposals = Nx.select(proposals == rows, -1, proposals)
+
+    proposal_keys =
+      Nx.select(proposals == -1, Nx.Constants.infinity(Nx.type(keys)), proposal_keys)
+
+    block_indices = Nx.slice_along_axis(indices, start, block_size, axis: 0)
+    block_keys = Nx.slice_along_axis(keys, start, block_size, axis: 0)
+    block_flags = Nx.slice_along_axis(flags, start, block_size, axis: 0)
+
+    all_indices = Nx.concatenate([block_indices, proposals], axis: 1)
+    all_keys = Nx.concatenate([block_keys, proposal_keys], axis: 1)
+
+    width = num_neighbors + num_proposals
+
+    # Sorting indices packed with their positions is much faster than an argsort,
+    # and keeps the current neighbors before the proposals of the same index.
+    packed = Nx.sort((all_indices + 1) * width + Nx.iota({block_size, width}, axis: 1), axis: 1)
+    all_indices = Nx.quotient(packed, width) - 1
+    positions = Nx.remainder(packed, width)
+
+    duplicate? =
+      Nx.concatenate(
+        [
+          Nx.broadcast(Nx.u8(0), {block_size, 1}),
+          all_indices[[.., 1..-1//1]] == all_indices[[.., 0..-2//1]]
+        ],
+        axis: 1
+      )
+
+    all_keys =
+      Nx.select(
+        duplicate? or all_indices == -1,
+        Nx.Constants.infinity(Nx.type(keys)),
+        Nx.take_along_axis(all_keys, positions, axis: 1)
+      )
+
+    {_, top} = Nx.top_k(-all_keys, k: num_neighbors)
+    block_keys = Nx.take_along_axis(all_keys, top, axis: 1)
+    found? = Nx.is_infinity(block_keys) == 0
+    block_indices = Nx.select(found?, Nx.take_along_axis(all_indices, top, axis: 1), -1)
+    top_positions = Nx.take_along_axis(positions, top, axis: 1)
+    proposed? = top_positions >= num_neighbors
+
+    block_flags =
+      Nx.select(
+        proposed?,
+        Nx.s8(1),
+        Nx.take_along_axis(block_flags, Nx.min(top_positions, num_neighbors - 1), axis: 1)
+      )
+
+    num_updates = Nx.sum(proposed? and found?)
+
+    {{Nx.put_slice(indices, [start, 0], block_indices),
+      Nx.put_slice(keys, [start, 0], block_keys), Nx.put_slice(flags, [start, 0], block_flags)},
+     num_updates}
+  end
+
+  # Samples, for every point, at most max_candidates of its forward and reverse
+  # neighbors among the new ones and among the old ones.
+  defnp sample_candidates(curr_graph, key, opts) do
+    {indices, _keys, flags} = curr_graph
+    max_candidates = opts[:max_candidates]
+    valid? = indices != -1
+    {new_candidates, key} = sample_edges(indices, valid? and flags, key, max_candidates)
+    {old_candidates, key} = sample_edges(indices, valid? and not flags, key, max_candidates)
+    {new_candidates, old_candidates, key}
+  end
+
+  # Takes the masked edges in both directions and keeps, for every point, at most
+  # max_candidates distinct endpoints chosen at random (-1 for none). Sorting packed
+  # integers is used instead of argsort, which is much slower.
+  defnp sample_edges(indices, mask, key, max_candidates) do
+    {num_samples, num_neighbors} = Nx.shape(indices)
+    num_edges = 2 * num_samples * num_neighbors
+    rows = Nx.broadcast(Nx.iota({num_samples, 1}, type: :s64), {num_samples, num_neighbors})
+    owners = Nx.concatenate([Nx.flatten(rows), Nx.flatten(indices)])
+    members = Nx.concatenate([Nx.flatten(indices), Nx.flatten(rows)])
+    mask = Nx.concatenate([Nx.flatten(mask), Nx.flatten(mask)])
+    # Edges left out go to an extra owner past the last point.
+    owners = Nx.select(mask, owners, num_samples)
+
+    packed = Nx.sort(owners * (num_samples + 1) + members + 1)
+    owners = Nx.quotient(packed, num_samples + 1)
+    members = Nx.remainder(packed, num_samples + 1) - 1
+    duplicate? = Nx.concatenate([Nx.tensor([0], type: :u8), packed[1..-1//1] == packed[0..-2//1]])
+    owners = Nx.select(duplicate?, num_samples, owners)
+
+    priority_size = priority_size(num_samples, num_edges)
+    {priorities, key} = Nx.Random.randint(key, 0, priority_size, shape: {num_edges}, type: :s64)
+    positions = Nx.iota({num_edges}, type: :s64)
+    packed = Nx.sort((owners * priority_size + priorities) * num_edges + positions)
+    owners = Nx.quotient(packed, Nx.s64(num_edges * priority_size))
+    members = Nx.take(members, Nx.remainder(packed, num_edges))
+
+    first? = Nx.concatenate([Nx.tensor([1], type: :u8), owners[1..-1//1] != owners[0..-2//1]])
+    ranks = positions - Nx.cumulative_max(Nx.select(first?, positions, 0))
+    keep? = owners < num_samples and ranks < max_candidates
+
+    targets =
+      Nx.stack([Nx.select(keep?, owners, num_samples), Nx.select(keep?, ranks, 0)], axis: 1)
+
+    candidates =
+      Nx.broadcast(Nx.s64(-1), {num_samples + 1, max_candidates})
+      |> Nx.indexed_put(targets, Nx.select(keep?, members, -1))
+      |> Nx.slice_along_axis(0, num_samples, axis: 0)
+
+    {candidates, key}
+  end
+
+  # Largest power of two that packs owners, priorities and positions into 62 bits.
+  deftransformp priority_size(num_samples, num_edges) do
+    bits = 62 - bit_length(num_samples + 1) - bit_length(num_edges)
+    2 ** (bits |> min(20) |> max(0))
+  end
+
+  defp bit_length(n), do: length(Integer.digits(n, 2))
+
+  deftransformp block_size(data, num_proposals) do
+    {num_samples, num_features} = Nx.shape(data)
+    block_size = div(@block_elements, num_proposals * num_features)
+    block_size |> max(1) |> min(num_samples)
+  end
+
+  deftransformp ceil_div(a, b), do: div(a + b - 1, b)
 
   # Procedure that adds neighbor to the graph according to the provided distance (key)
   # and flag.
@@ -747,95 +528,6 @@ defmodule Scholar.Neighbors.NNDescent do
       flags =
         if flag != Nx.s8(-1),
           do: Nx.indexed_put(flags, Nx.concatenate([index0_ext, curr_ext]), flag),
-          else: flags
-
-      {indices, keys, flags}
-    end
-  end
-
-  defnp add_neighbor_vectorized(curr_graph, index1, key, flag, num_nodes) do
-    {indices, keys, flags} = curr_graph
-
-    stop =
-      if key >= keys[[0]] do
-        Nx.u8(1)
-      else
-        Nx.u8(0)
-      end
-
-    stop = stop or Nx.any(indices == index1)
-
-    if stop do
-      curr_graph
-    else
-      {{indices, keys, flags, curr, _}, _} =
-        while {{indices, keys, flags, curr = Nx.s64(0), swap = Nx.s64(0)}, {stop, key, flag}},
-              not stop do
-          left_child = 2 * curr + 1
-          right_child = left_child + 1
-
-          {swap, stop} =
-            cond do
-              left_child >= num_nodes ->
-                {swap, Nx.u8(1)}
-
-              right_child >= num_nodes and keys[[left_child]] > key ->
-                {left_child, stop}
-
-              right_child >= num_nodes and keys[[left_child]] <= key ->
-                {swap, Nx.u8(1)}
-
-              keys[[left_child]] >= keys[[right_child]] and
-                  keys[[left_child]] > key ->
-                {left_child, stop}
-
-              keys[[left_child]] >= keys[[right_child]] and
-                  keys[[left_child]] <= key ->
-                {swap, Nx.u8(1)}
-
-              keys[[right_child]] > key ->
-                {right_child, stop}
-
-              keys[[right_child]] <= key ->
-                {swap, Nx.u8(1)}
-
-              true ->
-                {swap, Nx.u8(1)}
-            end
-
-          curr_ext = Nx.new_axis(curr, 0)
-
-          indices =
-            Nx.indexed_put(
-              indices,
-              Nx.concatenate([curr_ext]),
-              indices[[swap]]
-            )
-
-          keys =
-            Nx.indexed_put(keys, Nx.concatenate([curr_ext]), keys[[swap]])
-
-          flags =
-            if flag != Nx.s8(-1),
-              do:
-                Nx.indexed_put(
-                  flags,
-                  Nx.concatenate([curr_ext]),
-                  flags[[swap]]
-                ),
-              else: flags
-
-          curr = swap
-          {{indices, keys, flags, curr, swap}, {stop, key, flag}}
-        end
-
-      curr_ext = Nx.new_axis(curr, 0)
-      indices = Nx.indexed_put(indices, Nx.concatenate([curr_ext]), index1)
-      keys = Nx.indexed_put(keys, Nx.concatenate([curr_ext]), key)
-
-      flags =
-        if flag != Nx.s8(-1),
-          do: Nx.indexed_put(flags, Nx.concatenate([curr_ext]), flag),
           else: flags
 
       {indices, keys, flags}
