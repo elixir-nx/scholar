@@ -20,12 +20,9 @@ defmodule Scholar.Cluster.HierarchicalTest do
       data = Nx.tensor([[1, 5], [2, 5], [1, 4], [4, 5], [5, 5], [5, 4], [1, 2], [1, 1], [2, 1]])
 
       # This diagram represents the sequence of expected merges. The data starts off with all
-      # points as singleton clades. The algorithm builds a chain of nearest neighbors (a point,
-      # its nearest neighbor, that neighbor's nearest, ...) and merges as soon as the last two
-      # entries in the chain are each other's nearest neighbor, then keeps extending the same
-      # chain from what is left rather than restarting. That is why, below, clade 9: [0, 1]
-      # immediately pulls in point 2 (its nearest neighbor is now clade 9) before the algorithm
-      # moves on to points 3 and 4, rather than growing every clade one round at a time.
+      # points as singleton clades. Merges of the same height are listed in the order they are
+      # reached by growing a tree from point 0, as SciPy does. That is why, below, clade 9:
+      # [0, 1] immediately pulls in point 2 before the algorithm moves on to points 3 and 4.
       #
       #       0   1   2   3   4   5   6   7   8
       #    8: [0] [1] [2] [3] [4] [5] [6] [7] [8]
@@ -303,6 +300,108 @@ defmodule Scholar.Cluster.HierarchicalTest do
     end
   end
 
+  describe "single linkage" do
+    test "ties are broken in the same order as scipy" do
+      data =
+        Nx.tensor(
+          [
+            [1, 0],
+            [1, 1],
+            [3, 3],
+            [2, 2],
+            [3, 3],
+            [1, 3],
+            [3, 2],
+            [3, 1],
+            [0, 2],
+            [2, 1],
+            [0, 3],
+            [0, 2],
+            [2, 3]
+          ],
+          type: :f64
+        )
+
+      model = Hierarchical.fit(data, linkage: :single)
+
+      assert model.clades ==
+               Nx.tensor([
+                 [2, 4],
+                 [8, 11],
+                 [0, 1],
+                 [9, 15],
+                 [3, 16],
+                 [6, 17],
+                 [13, 18],
+                 [7, 19],
+                 [12, 20],
+                 [5, 21],
+                 [10, 22],
+                 [14, 23]
+               ])
+
+      assert_all_close(
+        model.dissimilarities,
+        Nx.tensor([0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0], type: :f64)
+      )
+
+      assert model.sizes == Nx.tensor([2, 2, 2, 3, 4, 5, 7, 8, 9, 10, 11, 13])
+    end
+
+    test "distances that differ in the last digit keep their order" do
+      # d(3, 5) is 0.09999999 and d(0, 2) is 0.10000002 in f32.
+      data =
+        Nx.tensor([[0.6, 0.3], [0.6, 0.3], [0.5, 0.3], [0.4, 0.6], [0.4, 0.5], [0.5, 0.6]],
+          type: :f32
+        )
+
+      model = Hierarchical.fit(data, linkage: :single)
+
+      assert model.clades == Nx.tensor([[0, 1], [3, 5], [2, 6], [4, 7], [8, 9]])
+
+      assert_all_close(
+        model.dissimilarities,
+        Nx.tensor([0.0, 0.09999999, 0.10000002, 0.10000002, 0.22360678])
+      )
+
+      assert model.sizes == Nx.tensor([2, 2, 3, 3, 6])
+    end
+
+    test "returns the same type as the other linkages" do
+      for type <- [:u8, :s64, :f16, :f64] do
+        data = Nx.tensor([[0], [200], [201], [203]], type: type)
+        single = Hierarchical.fit(data, linkage: :single)
+        complete = Hierarchical.fit(data, linkage: :complete)
+
+        assert Nx.type(single.dissimilarities) == Nx.type(complete.dissimilarities)
+        assert_all_close(single.dissimilarities, Nx.tensor([1.0, 2.0, 200.0]))
+      end
+    end
+
+    test "works with jit_apply" do
+      data = Nx.tensor([[1, 5], [2, 5], [1, 4], [4, 5], [5, 5], [5, 4], [1, 2], [1, 1], [2, 1]])
+
+      for dissimilarity <- [:euclidean, :precomputed] do
+        input =
+          if dissimilarity == :precomputed,
+            do: Scholar.Metrics.Distance.pairwise_euclidean(data),
+            else: data
+
+        model = Hierarchical.fit(input, dissimilarity: dissimilarity, linkage: :single)
+
+        jitted =
+          Nx.Defn.jit_apply(
+            &Hierarchical.fit(&1, dissimilarity: dissimilarity, linkage: :single),
+            [input]
+          )
+
+        assert jitted.clades == model.clades
+        assert_all_close(jitted.dissimilarities, model.dissimilarities)
+        assert jitted.sizes == model.sizes
+      end
+    end
+  end
+
   describe "cluster labels" do
     setup do
       %{model: Hierarchical.fit(Nx.tensor([[2], [7], [9], [0], [3]]))}
@@ -366,41 +465,38 @@ defmodule Scholar.Cluster.HierarchicalTest do
     end
 
     test "tied nearest neighbors still merge every point exactly once" do
-      # Integer coordinates over a small range, so distances tie constantly and a
-      # clade's nearest neighbor is very often not unique. The chain extension can
-      # then walk back onto a clade it already holds, and the duplicate outlives the
-      # merge that consumed it, so it gets merged a second time: a clade is used
-      # twice, the sizes stop adding up, and the tree never closes over every point.
-      data =
-        Nx.tensor([
-          [0.0, 2.0, 2.0],
-          [1.0, 3.0, 1.0],
-          [2.0, 3.0, 1.0],
-          [0.0, 0.0, 0.0],
-          [0.0, 1.0, 3.0],
-          [3.0, 0.0, 3.0],
-          [1.0, 1.0, 1.0],
-          [1.0, 1.0, 3.0],
-          [2.0, 2.0, 1.0],
-          [1.0, 0.0, 1.0],
-          [1.0, 1.0, 3.0],
-          [1.0, 0.0, 0.0],
-          [3.0, 2.0, 3.0],
-          [0.0, 3.0, 1.0],
-          [1.0, 1.0, 0.0],
-          [3.0, 2.0, 3.0],
-          [2.0, 0.0, 0.0],
-          [0.0, 1.0, 0.0]
-        ])
+      # Small integer dissimilarities, so a clade's nearest neighbor is very often not
+      # unique. The chain extension can then walk back onto a clade it already holds, and
+      # the duplicate outlives the merge that consumed it, so it gets merged a second time.
+      # Reference values from `scipy.cluster.hierarchy.linkage(squareform(d), method=...)`.
+      d =
+        Nx.tensor(
+          [
+            [0, 3, 3, 3, 3, 3, 2],
+            [3, 0, 1, 2, 2, 3, 2],
+            [3, 1, 0, 1, 3, 2, 3],
+            [3, 2, 1, 0, 1, 3, 3],
+            [3, 2, 3, 1, 0, 1, 3],
+            [3, 3, 2, 3, 1, 0, 1],
+            [2, 2, 3, 3, 3, 1, 0]
+          ],
+          type: :f64
+        )
 
-      model = Hierarchical.fit(data, linkage: :single)
+      for {linkage, clades, dissimilarities, sizes} <- [
+            {:average, [[5, 6], [3, 4], [1, 2], [8, 9], [0, 7], [10, 11]],
+             [1.0, 1.0, 1.0, 2.0, 2.5, 2.6666666666666665], [2, 2, 2, 4, 3, 7]},
+            {:complete, [[5, 6], [1, 2], [3, 4], [0, 8], [9, 10], [7, 11]],
+             [1.0, 1.0, 1.0, 3.0, 3.0, 3.0], [2, 2, 2, 3, 5, 7]},
+            {:weighted, [[5, 6], [3, 4], [1, 2], [8, 9], [0, 7], [10, 11]],
+             [1.0, 1.0, 1.0, 2.0, 2.5, 2.75], [2, 2, 2, 4, 3, 7]}
+          ] do
+        model = Hierarchical.fit(d, dissimilarity: :precomputed, linkage: linkage)
 
-      # The last merge has to gather every point.
-      assert Nx.to_number(model.sizes[-1]) == model.num_points
-
-      # And no clade may be merged into two different parents.
-      children = model.clades |> Nx.to_flat_list()
-      assert length(children) == children |> Enum.uniq() |> length()
+        assert model.clades == Nx.tensor(clades)
+        assert_all_close(model.dissimilarities, Nx.tensor(dissimilarities, type: :f64))
+        assert model.sizes == Nx.tensor(sizes)
+      end
     end
   end
 
@@ -555,6 +651,63 @@ defmodule Scholar.Cluster.HierarchicalTest do
       assert model.num_points == 6
       assert Nx.to_number(Nx.all(Nx.not_equal(model.clades, -1))) == 1
       assert Nx.to_number(Nx.all(Nx.greater(model.sizes, 0))) == 1
+    end
+
+    test "single linkage only merges through NaN when nothing finite is left" do
+      # Point 0 is NaN away from point 1, but 5 away from point 2.
+      d =
+        Nx.tensor([
+          [0.0, :nan, 5.0, 6.0],
+          [:nan, 0.0, 1.0, 2.0],
+          [5.0, 1.0, 0.0, 1.0],
+          [6.0, 2.0, 1.0, 0.0]
+        ])
+
+      model = Hierarchical.fit(d, dissimilarity: :precomputed, linkage: :single)
+
+      assert model.clades == Nx.tensor([[1, 2], [3, 4], [0, 5]])
+      assert_all_close(model.dissimilarities, Nx.tensor([1.0, 1.0, 5.0]))
+      assert model.sizes == Nx.tensor([2, 3, 4])
+
+      # Point 0 is NaN away from everyone, so it still merges, last.
+      d =
+        Nx.tensor([
+          [0.0, :nan, :nan],
+          [:nan, 0.0, 1.0],
+          [:nan, 1.0, 0.0]
+        ])
+
+      model = Hierarchical.fit(d, dissimilarity: :precomputed, linkage: :single)
+
+      assert model.clades == Nx.tensor([[1, 2], [0, 3]])
+      assert_all_close(model.dissimilarities[0], Nx.tensor(1.0))
+      assert Nx.to_number(Nx.is_nan(model.dissimilarities[1])) == 1
+      assert model.sizes == Nx.tensor([2, 3])
+    end
+
+    test "single linkage still merges inside clades that are infinitely far apart" do
+      d =
+        Nx.tensor([
+          [0.0, 1.0, :infinity, :infinity],
+          [1.0, 0.0, :infinity, :infinity],
+          [:infinity, :infinity, 0.0, 2.0],
+          [:infinity, :infinity, 2.0, 0.0]
+        ])
+
+      model = Hierarchical.fit(d, dissimilarity: :precomputed, linkage: :single)
+
+      assert model.clades == Nx.tensor([[0, 1], [2, 3], [-1, -1]])
+      assert_all_close(model.dissimilarities[0..1], Nx.tensor([1.0, 2.0]))
+      assert Nx.to_number(Nx.is_nan(model.dissimilarities[2])) == 1
+      assert model.sizes == Nx.tensor([2, 2, 0])
+
+      x = Nx.tensor([[0.0, 0.0], [1.0, 0.0], [3.0, 0.0], [:infinity, 0.0]])
+      model = Hierarchical.fit(x, linkage: :single)
+
+      assert model.clades == Nx.tensor([[0, 1], [2, 4], [-1, -1]])
+      assert_all_close(model.dissimilarities[0..1], Nx.tensor([1.0, 2.0]))
+      assert Nx.to_number(Nx.is_nan(model.dissimilarities[2])) == 1
+      assert model.sizes == Nx.tensor([2, 3, 0])
     end
 
     test "centroid and median report the merge that could not be made" do

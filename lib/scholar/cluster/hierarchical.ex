@@ -15,9 +15,12 @@ defmodule Scholar.Cluster.Hierarchical do
     * `dissimilarity: :euclidean | :precomputed`
     * `linkage: :average | :centroid | :complete | :median | :single | :ward | :weighted`
 
-  For `:average`, `:complete`, `:single`, `:ward` and `:weighted` we use the
-  nearest-neighbor-chain algorithm, which is $O(n^2)$ in both time and memory, where $n$ is the
-  number of data points.
+  For `:single` we build a minimum spanning tree with Prim's algorithm, which is $O(n^2)$ in
+  time, where $n$ is the number of data points. With `dissimilarity: :euclidean` the distances
+  are computed as they are needed, so memory is $O(n)$ beyond the data itself.
+
+  For `:average`, `:complete`, `:ward` and `:weighted` we use the nearest-neighbor-chain
+  algorithm, which is $O(n^2)$ in both time and memory.
   This is the best known bound for this family of linkages, but it relies on a property they
   share and `:centroid` and `:median` do not: merging two clades never brings the result closer
   to a third clade than either of them was.
@@ -156,6 +159,10 @@ defmodule Scholar.Cluster.Hierarchical do
 
       Nx.any(Nx.equal(model.sizes, 0))
 
+  With `linkage: :single`, a `NaN` dissimilarity is taken as larger than every finite one, so
+  the merges it is needed for come after all the others, and only infinite dissimilarities
+  leave merges out.
+
   ## Examples
 
       iex> data = Nx.tensor([[2], [7], [9], [0], [3]])
@@ -196,18 +203,24 @@ defmodule Scholar.Cluster.Hierarchical do
         :centroid -> &centroid/6
         :complete -> &complete/6
         :median -> &median/6
-        :single -> &single/6
+        :single -> nil
         :ward -> &ward/6
         :weighted -> &weighted/6
       end
 
     dendrogram_fun =
-      case linkage do
-        l when l in [:centroid, :median] ->
-          &generic/3
+      case {linkage, dissimilarity} do
+        {:single, :euclidean} ->
+          &single_euclidean/1
 
-        l when l in [:average, :complete, :single, :ward, :weighted] ->
-          &nn_chain/3
+        {:single, :precomputed} ->
+          &single_precomputed/1
+
+        {l, _} when l in [:centroid, :median] ->
+          &generic(&1, dissimilarity_fun, update_fun)
+
+        {l, _} when l in [:average, :complete, :ward, :weighted] ->
+          &nn_chain(&1, dissimilarity_fun, update_fun)
       end
 
     n =
@@ -231,7 +244,7 @@ defmodule Scholar.Cluster.Hierarchical do
       raise ArgumentError, "Must have a minimum of 3 data points, found: #{n}."
     end
 
-    {clades, diss, sizes} = dendrogram_fun.(data, dissimilarity_fun, update_fun)
+    {clades, diss, sizes} = dendrogram_fun.(data)
 
     %__MODULE__{
       clades: clades,
@@ -454,6 +467,98 @@ defmodule Scholar.Cluster.Hierarchical do
     sizes = Nx.select(incomplete, 0, sizes[perm])
 
     {clades, diss[perm], sizes}
+  end
+
+  # Single linkage is the minimum spanning tree with its edges in ascending order (Gower and
+  # Ross, 1969), so it is built with Prim's algorithm and then labelled, as SciPy does in
+  # mst_single_linkage. Each step only needs the distances from the point just added, so
+  # with :euclidean they are computed from the points and the n x n matrix is never built.
+  defnp single_euclidean(data) do
+    # Points as columns, so that each step sums over contiguous memory.
+    data |> Nx.as_type(distance_type(data)) |> Nx.transpose() |> mst(&euclidean_column/2)
+  end
+
+  defnp single_precomputed(data), do: mst(data, &precomputed_row/2)
+
+  defnp euclidean_column(points, i) do
+    Nx.sqrt(Nx.sum((points - Nx.new_axis(points[[.., i]], 1)) ** 2, axes: [0]))
+  end
+
+  defnp precomputed_row(pairwise, i), do: pairwise[i]
+
+  # The same type the other linkages return.
+  deftransformp distance_type(data) do
+    Nx.Type.merge(Nx.Type.to_floating(Nx.type(data)), {:f, 32})
+  end
+
+  defnp mst(points, row_fun) do
+    n = Nx.axis_size(points, 1)
+    type = distance_type(points)
+    inf = Nx.Constants.infinity(type)
+
+    {{from, to, heights}, _} =
+      while {{from = Nx.broadcast(0, {n - 1}), to = Nx.broadcast(0, {n - 1}),
+              heights = Nx.broadcast(inf, {n - 1})},
+             {k = 0, x = 0, merged = Nx.broadcast(Nx.u8(0), {n}),
+              nearest = Nx.broadcast(inf, {n}), nan_seen = Nx.broadcast(Nx.u8(0), {n}), points}},
+            k < n - 1 do
+        merged = Nx.put_slice(merged, [x], Nx.tensor([1], type: :u8))
+        row = row_fun.(points, x) |> Nx.as_type(type)
+        nearest = Nx.select(row < nearest, row, nearest)
+        nan_seen = nan_seen or Nx.is_nan(row)
+        candidates = Nx.select(merged, inf, nearest)
+
+        # Same as Nx.argmin, ties included, but several times faster on the CPU.
+        height = Nx.reduce_min(candidates)
+        y = Nx.reduce_min(Nx.select(candidates == height, Nx.iota({n}), n))
+
+        # With no finite distance left, merge through a NaN one, so NaN ranks above every
+        # finite distance. Without one either, leave the merge out and restart elsewhere.
+        {y, height} =
+          if height == inf do
+            nan_reached = nan_seen and not merged
+
+            if Nx.any(nan_reached) do
+              {Nx.argmax(nan_reached), Nx.Constants.nan(type)}
+            else
+              {Nx.argmin(merged), inf}
+            end
+          else
+            {y, height}
+          end
+
+        from = Nx.put_slice(from, [k], Nx.reshape(x, {1}))
+        to = Nx.put_slice(to, [k], Nx.reshape(y, {1}))
+        heights = Nx.put_slice(heights, [k], Nx.reshape(height, {1}))
+        {{from, to, heights}, {k + 1, y, merged, nearest, nan_seen, points}}
+      end
+
+    # Stable, so that ties keep the order SciPy gives them. NaN sorts after infinity, and the
+    # merges left out go last.
+    order = Nx.argsort(heights, stable: true)
+    order = Nx.take(order, Nx.argsort(Nx.take(heights, order) == inf, stable: true))
+    from = Nx.take(from, order)
+    to = Nx.take(to, order)
+    heights = Nx.take(heights, order)
+    num_merges = Nx.sum(heights != inf)
+
+    {{clades, sizes}, _} =
+      while {{clades = Nx.broadcast(-1, {n - 1, 2}), sizes = Nx.broadcast(1, {2 * n - 1})},
+             {k = 0, labels = Nx.iota({n}), from, to, num_merges}},
+            k < num_merges do
+        a = labels[from[k]]
+        b = labels[to[k]]
+        clade = Nx.stack([Nx.min(a, b), Nx.max(a, b)]) |> Nx.new_axis(0)
+        clades = Nx.put_slice(clades, [k, 0], clade)
+        sizes = Nx.put_slice(sizes, [n + k], Nx.reshape(sizes[a] + sizes[b], {1}))
+        labels = Nx.select(labels == a or labels == b, n + k, labels)
+        {{clades, sizes}, {k + 1, labels, from, to, num_merges}}
+      end
+
+    incomplete = heights == inf
+    sizes = Nx.select(incomplete, 0, sizes[n..(2 * n - 2)])
+    heights = Nx.select(incomplete, Nx.Constants.nan(type), heights)
+    {clades, heights, sizes}
   end
 
   # SciPy's generic algorithm (Muellner, 2011). Centroid and median are not reducible, so
@@ -778,9 +883,6 @@ defmodule Scholar.Cluster.Hierarchical do
 
   defnp median(dac, dbc, dab, _sa, _sb, _sc),
     do: Nx.sqrt(Nx.max(0.5 * (dac * dac + dbc * dbc) - 0.25 * dab * dab, 0))
-
-  defnp single(dac, dbc, _dab, _sa, _sb, _sc),
-    do: Nx.min(dac, dbc)
 
   # The clamp is not cosmetic. Merged clades are masked out through `alive` rather
   # than blanked out of the matrix, so their rows keep stale values that this still
