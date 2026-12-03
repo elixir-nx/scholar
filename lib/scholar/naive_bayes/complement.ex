@@ -236,10 +236,8 @@ defmodule Scholar.NaiveBayes.Complement do
 
     log_proba_x =
       jll
-      |> Nx.exp()
-      |> Nx.sum(axes: [1])
-      |> Nx.log()
-      |> Nx.reshape({:auto, 1})
+      |> Nx.logsumexp(axes: [1])
+      |> Nx.new_axis(1)
       |> Nx.broadcast(jll)
 
     jll - log_proba_x
