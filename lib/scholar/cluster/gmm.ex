@@ -320,25 +320,21 @@ defmodule Scholar.Cluster.GaussianMixture do
   end
 
   defnp estimate_log_prob_responsibilities(x, weights, means, precisions_cholesky) do
-    weighted_log_prob = estimate_weighted_log_prob(x, weights, means, precisions_cholesky)
-    log_prob_norm = logsumexp(weighted_log_prob)
-    log_responsibilities = weighted_log_prob - Nx.new_axis(log_prob_norm, 1)
-    {log_prob_norm, log_responsibilities}
+    {scores, offset} = centered_weighted_log_prob(x, weights, means, precisions_cholesky)
+    log_sum = Nx.logsumexp(scores, axes: [1], keep_axes: true)
+    log_normalizer = log_sum - 0.5 * Nx.axis_size(x, 1) * Nx.log(2 * Nx.Constants.pi()) + offset
+
+    {Nx.squeeze(log_normalizer, axes: [1]), scores - log_sum}
   end
 
-  defnp estimate_weighted_log_prob(x, weights, means, precisions_cholesky) do
-    estimate_log_prob(x, means, precisions_cholesky) + Nx.log(weights)
-  end
-
-  defnp estimate_log_prob(x, means, precisions_cholesky) do
+  defnp centered_weighted_log_prob(x, weights, means, precisions_cholesky) do
     type = Nx.type(x)
-    {num_samples, num_features} = Nx.shape(x)
+    {num_samples, _} = Nx.shape(x)
     {num_gaussians, _} = Nx.shape(means)
-    log_det = compute_log_det_cholesky(precisions_cholesky)
 
-    {log_prob, _} =
+    {squared_distances, _} =
       while {
-              log_prob =
+              squared_distances =
                 Nx.tensor(0.0, type: type)
                 |> Nx.broadcast({num_gaussians, num_samples}),
               {k = 0, x, means, precisions_cholesky}
@@ -350,23 +346,22 @@ defmodule Scholar.Cluster.GaussianMixture do
         slice = Nx.new_axis(Nx.sum(y * y, axes: [1]), 0)
 
         {
-          Nx.put_slice(log_prob, [k, 0], slice),
+          Nx.put_slice(squared_distances, [k, 0], slice),
           {k + 1, x, means, precisions_cholesky}
         }
       end
 
-    -0.5 * (num_features * Nx.log(2 * Nx.Constants.pi()) + Nx.transpose(log_prob)) + log_det
-  end
+    log_kernel = -0.5 * Nx.transpose(squared_distances)
+    active = Nx.broadcast(weights != 0, log_kernel)
+    log_kernel = Nx.select(active, log_kernel, Nx.Constants.neg_infinity(type))
+    offset = Nx.reduce_max(log_kernel, axes: [1], keep_axes: true)
+    offset = Nx.select(Nx.is_infinity(offset), 0, offset)
 
-  defnp logsumexp(weighted_log_prob) do
-    max = Nx.reduce_max(weighted_log_prob, axes: [1])
+    # Center the quadratic terms before adding weights and determinants, which may be much smaller.
+    scores =
+      log_kernel - offset + (Nx.log(weights) + compute_log_det_cholesky(precisions_cholesky))
 
-    weighted_log_prob
-    |> Nx.subtract(Nx.new_axis(max, 1))
-    |> Nx.exp()
-    |> Nx.sum(axes: [1])
-    |> Nx.log()
-    |> Nx.add(max)
+    {scores, offset}
   end
 
   defnp compute_log_det_cholesky(precisions_cholesky) do
@@ -400,8 +395,10 @@ defmodule Scholar.Cluster.GaussianMixture do
        ) do
     assert_same_shape!(x[0], means[0])
 
-    estimate_weighted_log_prob(to_float(x), weights, means, precisions_cholesky)
-    |> Nx.argmax(axis: 1)
+    {scores, _offset} =
+      centered_weighted_log_prob(to_float(x), weights, means, precisions_cholesky)
+
+    Nx.argmax(scores, axis: 1)
   end
 
   @doc """

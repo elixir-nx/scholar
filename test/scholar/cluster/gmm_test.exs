@@ -3,6 +3,52 @@ defmodule Scholar.Cluster.GaussianMixtureTest do
   alias Scholar.Cluster.GaussianMixture
   doctest GaussianMixture
 
+  describe "predictions" do
+    test "retains mixing weights when the component densities are small" do
+      model = %GaussianMixture{
+        weights: Nx.tensor([0.25, 0.75]),
+        means: Nx.tensor([[0.0], [0.0]]),
+        covariances: Nx.tensor([[[1.0]], [[1.0]]]),
+        precisions_cholesky: Nx.tensor([[[1.0]], [[1.0]]])
+      }
+
+      samples = Nx.tensor([[0.0], [1.0e6]])
+      probabilities = Nx.Defn.jit_apply(&GaussianMixture.predict_prob/2, [model, samples])
+      assert_all_close(probabilities, Nx.tensor([[0.25, 0.75], [0.25, 0.75]]))
+      assert Nx.to_flat_list(GaussianMixture.predict(model, samples)) == [1, 1]
+    end
+
+    test "retains the Gaussian normalization for equal Mahalanobis distances" do
+      model = %GaussianMixture{
+        weights: Nx.tensor([0.25, 0.75]),
+        means: Nx.tensor([[0.0], [3.0e6]]),
+        covariances: Nx.tensor([[[1.0]], [[4.0]]]),
+        precisions_cholesky: Nx.tensor([[[1.0]], [[0.5]]])
+      }
+
+      sample = Nx.tensor([[1.0e6]])
+      assert_all_close(GaussianMixture.predict_prob(model, sample), Nx.tensor([[0.4, 0.6]]))
+    end
+
+    test "an inactive component close to a sample does not affect its assignment" do
+      model = %GaussianMixture{
+        weights: Nx.tensor([0.0, 0.25, 0.75]),
+        means: Nx.tensor([[1.0e6], [0.0], [0.0]]),
+        covariances: Nx.tensor([[[1.0]], [[1.0]], [[1.0]]]),
+        precisions_cholesky: Nx.tensor([[[1.0]], [[1.0]], [[1.0]]])
+      }
+
+      sample = Nx.tensor([[1.0e6]])
+
+      assert_all_close(
+        GaussianMixture.predict_prob(model, sample),
+        Nx.tensor([[0.0, 0.25, 0.75]])
+      )
+
+      assert Nx.to_flat_list(GaussianMixture.predict(model, sample)) == [2]
+    end
+  end
+
   describe "invalid arguments" do
     test "when :num_gaussians is not provided" do
       x = Nx.tensor([[1, 2], [3, 4], [5, 6]])
