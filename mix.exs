@@ -123,6 +123,7 @@ defmodule Scholar.MixProject do
           Scholar.Decomposition.TruncatedSVD
         ],
         "Manifold learning": [
+          Scholar.Manifold.LargeVis,
           Scholar.Manifold.MDS,
           Scholar.Manifold.Trimap,
           Scholar.Manifold.TSNE
