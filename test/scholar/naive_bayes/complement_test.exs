@@ -549,6 +549,47 @@ defmodule Scholar.NaiveBayes.ComplementTest do
     end
   end
 
+  describe "predict_log_probability" do
+    # Expected values from scikit-learn 1.6.1 on this data.
+    test "large counts" do
+      for type <- [:f32, :f64] do
+        x = Nx.tensor([[1, 2, 0], [2, 1, 0], [0, 1, 2], [0, 0, 3]], type: type)
+        y = Nx.tensor([0, 0, 1, 1])
+
+        samples =
+          Nx.tensor([[1, 1, 1], [100, 0, 0], [1000, 0, 0], [0, 0, 1000], [5000, 5000, 0]],
+            type: type
+          )
+
+        model = Complement.fit(x, y, num_classes: 2)
+
+        assert_all_close(
+          Complement.predict_log_probability(model, samples),
+          Nx.tensor([
+            [-0.5596157879354227, -0.8472978603872039],
+            [0.0, -138.6294361119891],
+            [0.0, -1386.294361119891],
+            [-1791.7594692280552, 0.0],
+            [0.0, -10397.207708399183]
+          ])
+        )
+
+        model = Complement.fit(x, y, num_classes: 2, norm: true)
+
+        assert_all_close(
+          Complement.predict_log_probability(model, samples),
+          Nx.tensor([
+            [-0.6931471805599454, -0.6931471805599454],
+            [0.0, -32.268911289877195],
+            [0.0, -322.6891128987719],
+            [-476.5965133988121, 0.0],
+            [0.0, -2382.98256699406]
+          ])
+        )
+      end
+    end
+  end
+
   describe "errors" do
     test "wrong input rank" do
       assert_raise ArgumentError,
