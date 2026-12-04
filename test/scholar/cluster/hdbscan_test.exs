@@ -31,6 +31,12 @@ defmodule Scholar.Cluster.HDBSCANTest do
     ])
   end
 
+  # An outlier and three small groups along a line. At `min_cluster_size: 2` the root is
+  # more stable than the groups it splits into.
+  defp line do
+    Nx.tensor([[-4.4], [-1.0], [0.0], [1.9], [2.4], [3.3], [4.6], [5.8]], type: :f64)
+  end
+
   # The points of each cluster, ignoring which id the cluster was given.
   defp groups(labels) do
     labels
@@ -564,6 +570,107 @@ defmodule Scholar.Cluster.HDBSCANTest do
       opts = [min_cluster_size: 2, min_samples: 2, cluster_selection_method: :leaf]
       jitted = Nx.Defn.jit_apply(&HDBSCAN.fit(&1, opts), [blobs()])
       direct = HDBSCAN.fit(blobs(), opts)
+
+      assert jitted.labels == direct.labels
+      assert_all_close(jitted.probabilities, direct.probabilities, atol: 0.0, rtol: 0.0)
+    end
+  end
+
+  describe "allow_single_cluster" do
+    # Reference: sklearn.cluster.HDBSCAN(min_cluster_size=2, min_samples=2,
+    # allow_single_cluster=True).fit(x). Without the option the same data gives three
+    # clusters.
+    test "the root is selected when it is more stable than its sub-clusters" do
+      model = HDBSCAN.fit(line(), min_cluster_size: 2, min_samples: 2, allow_single_cluster: true)
+
+      assert model.labels == Nx.tensor([-1, 0, 0, 0, 0, 0, 0, 0], type: :s32)
+
+      assert_all_close(
+        model.probabilities,
+        Nx.tensor([0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0], type: :f64)
+      )
+    end
+
+    # Reference: sklearn.cluster.HDBSCAN(min_cluster_size=7, min_samples=3,
+    # allow_single_cluster=True).fit(x). The third blob leaves the root before the first two
+    # do, when the root dies.
+    test "the root keeps only the points that last until it dies" do
+      model =
+        HDBSCAN.fit(blobs(), min_cluster_size: 7, min_samples: 3, allow_single_cluster: true)
+
+      assert model.labels ==
+               Nx.tensor([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, -1, -1, -1, -1, -1],
+                 type: :s32
+               )
+
+      assert_all_close(
+        model.probabilities,
+        Nx.tensor(List.duplicate(1.0, 12) ++ List.duplicate(0.0, 6))
+      )
+    end
+
+    test "a root less stable than its sub-clusters changes nothing" do
+      assert HDBSCAN.fit(blobs(), min_cluster_size: 3, min_samples: 3, allow_single_cluster: true) ==
+               HDBSCAN.fit(blobs(), min_cluster_size: 3, min_samples: 3)
+    end
+
+    test "is false by default" do
+      assert HDBSCAN.fit(line(), min_cluster_size: 2, min_samples: 2) ==
+               HDBSCAN.fit(line(),
+                 min_cluster_size: 2,
+                 min_samples: 2,
+                 allow_single_cluster: false
+               )
+    end
+
+    # Reference: sklearn.cluster.HDBSCAN(min_cluster_size=2, min_samples=2,
+    # allow_single_cluster=True, max_cluster_size=7 and 6).fit(x). The outlier leaves the
+    # root before it splits, so the root counts the 7 points of its sub-clusters, not all 8.
+    test "max_cluster_size measures the root by its sub-clusters" do
+      opts = [min_cluster_size: 2, min_samples: 2, allow_single_cluster: true]
+
+      assert HDBSCAN.fit(line(), Keyword.put(opts, :max_cluster_size, 7)) ==
+               HDBSCAN.fit(line(), opts)
+
+      model = HDBSCAN.fit(line(), Keyword.put(opts, :max_cluster_size, 6))
+      assert groups(model.labels) == [[1, 2], [3, 4, 5], [6, 7]]
+    end
+
+    # Reference: sklearn.cluster.HDBSCAN(min_cluster_size=7, min_samples=3,
+    # allow_single_cluster=True, max_cluster_size=5).fit(x).labels_
+    test "a root without sub-clusters is never too big" do
+      opts = [min_cluster_size: 7, min_samples: 3, allow_single_cluster: true]
+
+      assert HDBSCAN.fit(blobs(), Keyword.put(opts, :max_cluster_size, 5)) ==
+               HDBSCAN.fit(blobs(), opts)
+    end
+
+    # Reference: hdbscan.HDBSCAN(min_cluster_size=2, min_samples=1, max_cluster_size=2,
+    # allow_single_cluster=True).fit(x), from the hdbscan library. The limit leaves a single
+    # cluster that is not the root, so allowing the root changes nothing.
+    test "a single cluster other than the root keeps its points" do
+      x = Nx.tensor([[4.0], [8.0], [16.0], [21.0], [27.0]], type: :f64)
+      opts = [min_cluster_size: 2, min_samples: 1, max_cluster_size: 2]
+      model = HDBSCAN.fit(x, Keyword.put(opts, :allow_single_cluster, true))
+
+      assert model.labels == Nx.tensor([0, 0, -1, -1, -1], type: :s32)
+      assert_all_close(model.probabilities, Nx.tensor([1.0, 1.0, 0.0, 0.0, 0.0], type: :f64))
+      assert model == HDBSCAN.fit(x, opts)
+    end
+
+    # Reference: sklearn.cluster.HDBSCAN(min_cluster_size=7, min_samples=3,
+    # allow_single_cluster=True, cluster_selection_method="leaf").fit(x).labels_
+    test ":leaf ignores allow_single_cluster" do
+      opts = [min_cluster_size: 7, min_samples: 3, cluster_selection_method: :leaf]
+
+      assert HDBSCAN.fit(blobs(), Keyword.put(opts, :allow_single_cluster, true)) ==
+               HDBSCAN.fit(blobs(), opts)
+    end
+
+    test "works with jit_apply" do
+      opts = [min_cluster_size: 2, min_samples: 2, allow_single_cluster: true]
+      jitted = Nx.Defn.jit_apply(&HDBSCAN.fit(&1, opts), [line()])
+      direct = HDBSCAN.fit(line(), opts)
 
       assert jitted.labels == direct.labels
       assert_all_close(jitted.probabilities, direct.probabilities, atol: 0.0, rtol: 0.0)
