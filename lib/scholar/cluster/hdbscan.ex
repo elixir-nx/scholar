@@ -5,8 +5,9 @@ defmodule Scholar.Cluster.HDBSCAN do
   HDBSCAN turns DBSCAN into a hierarchical algorithm and then extracts a flat clustering
   from that hierarchy. Unlike `Scholar.Cluster.DBSCAN` it does not need an `eps` radius,
   so it can recover clusters of differing densities, and points that belong to no cluster
-  are labelled as noise. The root is never returned as a cluster, so data with no real
-  split in it comes back as all noise.
+  are labelled as noise. By default the root of the hierarchy is never returned as a
+  cluster, so data with no real split in it comes back as all noise, unless
+  `:allow_single_cluster` is set.
 
   The algorithm proceeds in four steps:
 
@@ -85,6 +86,17 @@ defmodule Scholar.Cluster.HDBSCAN do
       clusters that maximise stability, the "excess of mass" criterion. `:leaf` keeps the
       clusters that have no sub-clusters, which gives more, smaller and more homogeneous
       clusters.
+      """
+    ],
+    allow_single_cluster: [
+      type: :boolean,
+      default: false,
+      doc: """
+      Whether the root of the condensed hierarchy, which holds every point, may be selected
+      as a cluster. By default it never is. When it is selected it is the only cluster, and a
+      point belongs to it only if the point stays in the hierarchy at least until the root
+      dies. The rest are noise. For `:max_cluster_size` the root is measured by the points in
+      its sub-clusters only. Has no effect with `cluster_selection_method: :leaf`.
       """
     ],
     metric: [
@@ -188,6 +200,7 @@ defmodule Scholar.Cluster.HDBSCAN do
       min_samples: min_samples,
       max_cluster_size: opts[:max_cluster_size] || num_samples,
       cluster_selection_method: opts[:cluster_selection_method],
+      allow_single_cluster: opts[:allow_single_cluster],
       metric: opts[:metric]
     )
   end
@@ -208,7 +221,8 @@ defmodule Scholar.Cluster.HDBSCAN do
         model.sizes,
         min_cluster_size: opts[:min_cluster_size],
         max_cluster_size: opts[:max_cluster_size],
-        cluster_selection_method: opts[:cluster_selection_method]
+        cluster_selection_method: opts[:cluster_selection_method],
+        allow_single_cluster: opts[:allow_single_cluster]
       )
 
     %__MODULE__{labels: labels, probabilities: probabilities}
@@ -440,22 +454,33 @@ defmodule Scholar.Cluster.HDBSCAN do
     # Pass 3, bottom-up: with `:eom` a cluster is kept only if it is more stable than its
     # descendants taken together and no larger than `max_cluster_size`. Ascending id visits
     # children before parents. With `:leaf` only the clusters without sub-clusters are kept.
-    selected = is_cluster
-    selected = Nx.put_slice(selected, [root], Nx.reshape(Nx.u8(0), {1}))
+    # The root is a candidate only with `allow_single_cluster` and `:eom`.
+    selected =
+      case {opts[:allow_single_cluster], opts[:cluster_selection_method]} do
+        {true, :eom} -> is_cluster
+        _ -> Nx.put_slice(is_cluster, [root], Nx.reshape(Nx.u8(0), {1}))
+      end
 
     selected =
       case opts[:cluster_selection_method] do
         :eom ->
+          # Like sklearn, the root is measured by the points in its sub-clusters, which is 0
+          # when it has none.
+          root_children? = is_cluster == 1 and cluster_parent == root
+          ids = Nx.iota({total}, type: :s64)
+          root_size = Nx.sum(Nx.select(root_children?, subtree_size(sizes, ids, n), 0))
+
           {selected, _stability, _} =
             while {selected, stability,
-                   {is_cluster, cluster_parent, sizes,
+                   {is_cluster, cluster_parent, sizes, root_size,
                     subtree = Nx.broadcast(Nx.tensor(0.0, type: Nx.type(stability)), {total}),
                     step = Nx.u32(0)}},
                   step < total - n do
               c = n + Nx.as_type(step, :s64)
               exists? = is_cluster[c] == 1
-              too_big? = subtree_size(sizes, c, n) > max_cluster_size
-              beaten? = exists? and c != root and (subtree[c] > stability[c] or too_big?)
+              size = Nx.select(c == root, root_size, subtree_size(sizes, c, n))
+              too_big? = size > max_cluster_size
+              beaten? = exists? and (subtree[c] > stability[c] or too_big?)
 
               selected =
                 Nx.indexed_put(
@@ -480,7 +505,8 @@ defmodule Scholar.Cluster.HDBSCAN do
                   Nx.reshape(Nx.select(exists? and parent >= 0, stability[c], 0), {1})
                 )
 
-              {selected, stability, {is_cluster, cluster_parent, sizes, subtree, step + 1}}
+              {selected, stability,
+               {is_cluster, cluster_parent, sizes, root_size, subtree, step + 1}}
             end
 
           selected
@@ -581,11 +607,18 @@ defmodule Scholar.Cluster.HDBSCAN do
     rank_by_birth = Nx.cumulative_sum(Nx.as_type(born_selected, :s64)) - 1
 
     point_cluster = Nx.take(node_cluster, Nx.iota({n}))
+    point_lambda = Nx.take(node_lambda, Nx.iota({n}))
     owner = Nx.take(resolved, Nx.max(point_cluster, 0))
     owner = Nx.select(point_cluster >= 0, owner, Nx.s64(-1))
 
+    # Points that left a selected root before it died are noise, otherwise the single
+    # cluster would hold every point.
+    owner = Nx.select(owner == root and point_lambda < death[root], Nx.s64(-1), owner)
+
+    # The root takes no birth slot, and when selected it is the only cluster.
     owner_birth = Nx.take(birth_order, Nx.max(owner, 0))
     labels = Nx.take(rank_by_birth, Nx.max(owner_birth, 0))
+    labels = Nx.select(owner == root, Nx.s64(0), labels)
     labels = Nx.select(owner >= 0, labels, Nx.s64(-1)) |> Nx.as_type(:s32)
 
     # A point's membership is the share of its cluster's lifetime that it lasted. The point
@@ -593,7 +626,6 @@ defmodule Scholar.Cluster.HDBSCAN do
     # the cluster that owns it and is capped at a full membership. Duplicate points leave at
     # an infinite lambda, which is also a full membership rather than a division of
     # infinities.
-    point_lambda = Nx.take(node_lambda, Nx.iota({n}))
     owner_death = Nx.take(death, Nx.max(owner, 0))
     safe_death = Nx.select(owner_death > 0, owner_death, 1)
 
