@@ -83,7 +83,7 @@ defmodule Scholar.Decomposition.PCA do
 
     * `:mean` - Per-feature empirical mean, estimated from the training set.
 
-    * `:variance` - Per-feature empirical variance.
+    * `:variance` - Per-feature sample variance, using `:num_samples_seen - 1` degrees of freedom.
 
     * `:explained_variance` - The amount of variance explained by each of the selected components.
       The variance estimation uses `:num_samples - 1` degrees of freedom.
@@ -194,7 +194,7 @@ defmodule Scholar.Decomposition.PCA do
 
     * `:mean` - Per-feature empirical mean.
 
-    * `:variance` - Per-feature empirical variance.
+    * `:variance` - Per-feature sample variance, using `:num_samples_seen - 1` degrees of freedom.
 
     * `:explained_variance` - Variance explained by each of the selected components.
 
@@ -207,15 +207,14 @@ defmodule Scholar.Decomposition.PCA do
       iex> {x, _} = Scidata.Iris.download()
       iex> batches = x |> Nx.tensor() |> Nx.to_batched(10)
       iex> pca = Scholar.Decomposition.PCA.incremental_fit(batches, num_components: 2)
-      iex> pca.components
-      Nx.tensor(
-        [
-          [-0.3331483, 0.105326004, -0.86190677, -0.36747244],
-          [-0.58288467, -0.79399943, 0.15797591, -0.06967129]
-        ]
-      )
-      iex> pca.singular_values
-      Nx.tensor([77.05691, 10.158366])
+      iex> expected = Nx.tensor([
+      ...>   [-0.36275, 0.08288, -0.85615, -0.35854],
+      ...>   [0.64392, 0.74228, -0.17252, -0.06795]
+      ...> ])
+      iex> Nx.all_close(pca.components, expected, atol: 1.0e-4) |> Nx.to_number()
+      1
+      iex> Nx.all_close(pca.singular_values, Nx.tensor([25.07715, 5.99951]), atol: 1.0e-4) |> Nx.to_number()
+      1
   """
   deftransform incremental_fit(batches, opts) do
     opts = NimbleOptions.validate!(opts, @opts_schema)
@@ -239,15 +238,14 @@ defmodule Scholar.Decomposition.PCA do
     iex> {first_batch, second_batch} = x |> Nx.tensor() |> Nx.split(75)
     iex> pca = Scholar.Decomposition.PCA.fit(first_batch, num_components: 2)
     iex> pca = Scholar.Decomposition.PCA.partial_fit(pca, second_batch)
-    iex> pca.components
-    Nx.tensor(
-      [
-        [-0.32289746, 0.095940694, -0.8628819, -0.37678596],
-        [-0.67544055, -0.7201917, 0.141901, 0.070487075]
-      ]
-    )
-    iex> pca.singular_values
-    Nx.tensor([166.14182, 6.078579])
+    iex> expected = Nx.tensor([
+    ...>   [-0.36174, 0.08240, -0.85653, -0.35876],
+    ...>   [-0.65084, -0.73550, 0.17424, 0.07133]
+    ...> ])
+    iex> Nx.all_close(pca.components, expected, atol: 1.0e-4) |> Nx.to_number()
+    1
+    iex> Nx.all_close(pca.singular_values, Nx.tensor([25.08975, 6.00647]), atol: 1.0e-4) |> Nx.to_number()
+    1
   """
   deftransform partial_fit(model, x) do
     if Nx.rank(x) != 2 do
@@ -290,22 +288,16 @@ defmodule Scholar.Decomposition.PCA do
     num_samples_seen = model.num_samples_seen
     mean = model.mean
     variance = model.variance
-    {num_samples, _} = Nx.shape(x)
 
-    {x_mean, x_centered, updated_num_samples_seen, updated_mean, updated_variance} =
+    {x_centered, mean_correction, updated_num_samples_seen, updated_mean, updated_variance} =
       incremental_mean_and_variance(x, num_samples_seen, mean, variance)
-
-    mean_correction =
-      Nx.sqrt(num_samples_seen / updated_num_samples_seen) * num_samples * (mean - x_mean)
-
-    mean_correction = Nx.new_axis(mean_correction, 0)
 
     matrix =
       Nx.concatenate(
         [
           Nx.new_axis(singular_values, 1) * components,
           x_centered,
-          mean_correction
+          Nx.new_axis(mean_correction, 0)
         ],
         axis: 0
       )
@@ -316,10 +308,10 @@ defmodule Scholar.Decomposition.PCA do
     updated_singular_values = s[0..(num_components - 1)]
 
     updated_explained_variance =
-      singular_values * singular_values / (updated_num_samples_seen - 1)
+      updated_singular_values * updated_singular_values / (updated_num_samples_seen - 1)
 
     updated_explained_variance_ratio =
-      singular_values * singular_values / Nx.sum(updated_variance * updated_num_samples_seen)
+      updated_explained_variance / Nx.sum(updated_variance)
 
     %__MODULE__{
       components: updated_components,
@@ -346,17 +338,20 @@ defmodule Scholar.Decomposition.PCA do
     new_unnormalized_variance =
       Nx.sum(x_centered * x_centered, axes: [0]) - correction * correction / new_num_samples
 
-    unnormalized_variance = num_samples_seen * variance
-    seen_over_new = num_samples_seen / new_num_samples
+    # A single sample has zero centered sum of squares but undefined sample variance.
+    unnormalized_variance = Nx.select(num_samples_seen == 1, 0, (num_samples_seen - 1) * variance)
 
-    updated_unnormalized_variance =
-      unnormalized_variance +
-        new_unnormalized_variance +
-        seen_over_new / updated_num_samples_seen *
-          (sum / seen_over_new - new_sum) ** 2
+    # The extra SVD row accounts for the same between-batch variation as the variance update.
+    weight =
+      Nx.as_type(num_samples_seen, Nx.type(mean)) / updated_num_samples_seen * new_num_samples
 
-    updated_variance = updated_unnormalized_variance / updated_num_samples_seen
-    {new_mean, x_centered, updated_num_samples_seen, updated_mean, updated_variance}
+    mean_correction = Nx.sqrt(weight) * (mean - new_mean)
+
+    updated_variance =
+      (unnormalized_variance + new_unnormalized_variance + mean_correction * mean_correction) /
+        (updated_num_samples_seen - 1)
+
+    {x_centered, mean_correction, updated_num_samples_seen, updated_mean, updated_variance}
   end
 
   @doc """
