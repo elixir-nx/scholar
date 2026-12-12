@@ -166,7 +166,40 @@ defmodule Scholar.Metrics.RegressionTest do
           sample_weights: sample_weight
         )
 
-      assert_all_close(mpbl, Nx.tensor(0.225))
+      # Weighted mean over all elements: 2.75 / 14
+      assert_all_close(mpbl, Nx.tensor(2.75 / 14))
+    end
+
+    test "batches over the remaining axes" do
+      y_true = Nx.tensor([[1.0, 2.0, 3.0, 2.5], [4.0, 5.0, 6.0, 1.0], [2.0, 7.0, 1.0, 3.0]])
+      y_pred = Nx.tensor([[1.5, 1.0, 3.0, 2.0], [4.0, 5.5, 2.0, 1.5], [2.5, 6.0, 1.5, 2.0]])
+      weights = Nx.tensor([[1.0, 2.0, 1.0, 1.0], [2.0, 1.0, 1.0, 3.0], [1.0, 1.0, 4.0, 1.0]])
+
+      for {fun, weighted?} <- [
+            {fn t, p, _w, opts -> Regression.mean_pinball_loss(t, p, [alpha: 0.3] ++ opts) end,
+             false},
+            {fn t, p, w, opts ->
+               Regression.mean_pinball_loss(t, p, [sample_weights: w] ++ opts)
+             end, true},
+            {fn t, p, _w, opts -> Regression.d2_pinball_score(t, p, [alpha: 0.7] ++ opts) end,
+             false},
+            {fn t, p, _w, opts -> Regression.d2_absolute_error_score(t, p, opts) end, false}
+          ] do
+        w = if weighted?, do: weights, else: nil
+        row = fn i -> if w, do: w[i], else: nil end
+
+        batched = fun.(y_true, y_pred, w, axes: [1])
+        per_row = Nx.stack(Enum.map(0..2, &fun.(y_true[&1], y_pred[&1], row.(&1), [])))
+        assert_all_close(batched, per_row)
+
+        transposed =
+          fun.(Nx.transpose(y_true), Nx.transpose(y_pred), w && Nx.transpose(w), axes: [0])
+
+        assert_all_close(transposed, batched)
+
+        flattened = fun.(Nx.flatten(y_true), Nx.flatten(y_pred), w && Nx.flatten(w), [])
+        assert_all_close(fun.(y_true, y_pred, w, []), flattened)
+      end
     end
   end
 

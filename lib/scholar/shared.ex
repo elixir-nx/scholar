@@ -34,6 +34,56 @@ defmodule Scholar.Shared do
   end
 
   @doc """
+  Moves the given sample `axes` (all axes if `nil`) to the end and
+  flattens them, as well as the remaining batch axes, returning a
+  `{batch_size, num_samples}` tensor and the original batch shape.
+  """
+  deftransform flatten_batch(tensor, axes) do
+    shape = Nx.shape(tensor)
+    rank = tuple_size(shape)
+    all_axes = Enum.to_list(0..(rank - 1)//1)
+    axes = if axes == nil, do: all_axes, else: normalize_axes(axes, rank)
+    batch_axes = all_axes -- axes
+
+    batch_shape = List.to_tuple(Enum.map(batch_axes, &elem(shape, &1)))
+    batch_size = Enum.reduce(batch_axes, 1, &(elem(shape, &1) * &2))
+    num_samples = Enum.reduce(axes, 1, &(elem(shape, &1) * &2))
+
+    tensor =
+      tensor
+      |> Nx.transpose(axes: batch_axes ++ axes)
+      |> Nx.reshape({batch_size, num_samples})
+
+    {tensor, batch_shape}
+  end
+
+  @doc """
+  Appends the `suffix` shape to `shape`.
+  """
+  deftransform append_shape(shape, suffix) do
+    List.to_tuple(Tuple.to_list(shape) ++ Tuple.to_list(suffix))
+  end
+
+  defp normalize_axes(axes, rank) do
+    axes =
+      Enum.map(axes, fn axis ->
+        normalized = if is_integer(axis) and axis < 0, do: axis + rank, else: axis
+
+        if not is_integer(normalized) or normalized < 0 or normalized >= rank do
+          raise ArgumentError, "given axis (#{inspect(axis)}) invalid for tensor of rank #{rank}"
+        end
+
+        normalized
+      end)
+
+    if Enum.uniq(axes) != axes do
+      raise ArgumentError, "axes #{inspect(axes)} must be unique"
+    end
+
+    axes
+  end
+
+  @doc """
   Returns the floating type of `tensor`.
   """
   deftransform to_float_type(tensor) do

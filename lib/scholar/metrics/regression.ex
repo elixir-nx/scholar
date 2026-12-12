@@ -658,8 +658,9 @@ defmodule Scholar.Metrics.Regression do
              {:custom, Scholar.Options, :multi_weights, []}
            ]},
         doc: """
-        The weights for each observation. If not provided,
-        all observations are assigned equal weight.
+        The weights for each observation. Either a scalar or a tensor
+        with the same shape as `y_true`. If not provided, all observations
+        are assigned equal weight.
         """
       ]
     ] ++ general_schema
@@ -702,22 +703,29 @@ defmodule Scholar.Metrics.Regression do
 
   defnp mean_pinball_loss_n(y_true, y_pred, opts) do
     assert_same_shape!(y_true, y_pred)
-    alpha = opts[:alpha]
+    check_weights_shape(opts[:sample_weights], y_true)
+    loss = pinball_loss(y_true, y_pred, opts[:alpha])
 
-    weights =
-      case opts[:sample_weights] do
-        nil -> Nx.broadcast(1, y_true)
-        sample_weights -> sample_weights
-      end
+    case opts[:sample_weights] do
+      nil -> Nx.mean(loss, axes: opts[:axes])
+      weights -> Nx.weighted_mean(loss, Nx.broadcast(weights, y_true), axes: opts[:axes])
+    end
+  end
 
-    # Formula adapted from sklearn:
-    # https://github.com/scikit-learn/scikit-learn/blob/128e40ed593c57e8b9e57a4109928d58fa8bf359/sklearn/metrics/_regression.py#L299
+  # Formula adapted from sklearn:
+  # https://github.com/scikit-learn/scikit-learn/blob/128e40ed593c57e8b9e57a4109928d58fa8bf359/sklearn/metrics/_regression.py#L299
+  defnp pinball_loss(y_true, y_pred, alpha) do
     diff = y_true - y_pred
     sign = diff >= 0
-    loss = alpha * sign * diff - (1 - alpha) * (1 - sign) * diff
+    alpha * sign * diff - (1 - alpha) * (1 - sign) * diff
+  end
 
-    output_errors = Nx.weighted_mean(loss, weights, axes: [0], keep_axes: true)
-    Nx.mean(output_errors, axes: opts[:axes])
+  deftransformp check_weights_shape(weights, y_true) do
+    if weights != nil and Nx.shape(weights) not in [{}, Nx.shape(y_true)] do
+      raise ArgumentError,
+            "expected sample weights to be a scalar or to have the same shape as the " <>
+              "targets #{inspect(Nx.shape(y_true))}, got: #{inspect(Nx.shape(weights))}"
+    end
   end
 
   defnp check_shape(y_true, y_pred) do
@@ -776,7 +784,7 @@ defmodule Scholar.Metrics.Regression do
       iex> Scholar.Metrics.Regression.d2_absolute_error_score(y_true, y_pred)
       #Nx.Tensor<
         f64
-        0.6919642857142856
+        0.7096774193548387
       >
       iex> y_true = Nx.tensor([[0.5, 1], [-1, 1], [7, -6]])
       iex> y_pred = Nx.tensor([[0, 2], [-1, 2], [8, -5]])
@@ -867,37 +875,38 @@ defmodule Scholar.Metrics.Regression do
   end
 
   defnp d2_pinball_score_n(y_true, y_pred, opts \\ []) do
+    assert_same_shape!(y_true, y_pred)
     alpha = opts[:alpha]
-    shape = Nx.shape(y_true)
 
-    m =
-      if Nx.rank(shape) == 1 do
-        shape |> elem(0)
-      else
-        shape |> elem(1)
-      end
+    # Compute over the last axis of {batch_size, num_samples} tensors
+    {y_true, batch_shape} = flatten_batch(y_true, opts[:axes])
+    {y_pred, _} = flatten_batch(y_pred, opts[:axes])
 
-    numerator = mean_pinball_loss(y_true, y_pred, alpha: alpha, axes: [0])
-
-    y_quantile = Nx.broadcast(quantile(y_true, alpha), shape)
-    denominator = mean_pinball_loss(y_true, y_quantile, alpha: alpha, axes: [0])
+    numerator = Nx.mean(pinball_loss(y_true, y_pred, alpha), axes: [1])
+    y_quantile = Nx.new_axis(last_axis_quantile(y_true, alpha), 1)
+    denominator = Nx.mean(pinball_loss(y_true, y_quantile, alpha), axes: [1])
 
     nonzero_numerator = numerator != 0
     nonzero_denominator = denominator != 0
 
-    valid_score = nonzero_numerator and nonzero_denominator
-    invalid_score = nonzero_numerator and not nonzero_denominator
+    score =
+      Nx.select(
+        nonzero_numerator and nonzero_denominator,
+        1 - numerator / Nx.select(nonzero_denominator, denominator, 1),
+        Nx.select(nonzero_numerator, 0.0, 1.0)
+      )
 
-    output_scores = Nx.broadcast(1, {m})
+    Nx.reshape(score, batch_shape)
+  end
 
-    output_scores =
-      Nx.select(valid_score, Nx.subtract(1, Nx.divide(numerator, denominator)), output_scores)
-
-    loss =
-      Nx.select(invalid_score, 0.0, output_scores)
-      |> Nx.broadcast(shape)
-
-    Nx.mean(loss, axes: opts[:axes])
+  defnp last_axis_quantile(tensor, q) do
+    sorted = Nx.sort(tensor, axis: 1)
+    n = Nx.axis_size(sorted, 1)
+    float_index = q * (n - 1)
+    index = Nx.floor(float_index) |> Nx.as_type(:s64)
+    next_index = Nx.min(index + 1, n - 1)
+    weight = float_index - Nx.floor(float_index)
+    Nx.take(sorted, index, axis: 1) * (1 - weight) + Nx.take(sorted, next_index, axis: 1) * weight
   end
 
   defn quantile(tensor, q) do
