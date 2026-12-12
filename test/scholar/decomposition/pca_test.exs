@@ -259,6 +259,37 @@ defmodule Scholar.Decomposition.PCATest do
     assert not model.whiten?
   end
 
+  test "partial_fit matches fit when all components are retained" do
+    x = Nx.as_type(x(), :f64)
+    {first, second} = Nx.split(x, 2)
+    model = PCA.fit(first, num_components: 2)
+    updated = Nx.Defn.jit_apply(&PCA.partial_fit/2, [model, second])
+    expected = PCA.fit(x, num_components: 2)
+
+    assert_all_close(updated.mean, expected.mean)
+    assert_all_close(updated.variance, expected.variance)
+    assert_all_close(updated.singular_values, expected.singular_values)
+    assert_all_close(updated.explained_variance, expected.explained_variance)
+    assert_all_close(updated.explained_variance_ratio, expected.explained_variance_ratio)
+  end
+
+  test "partial_fit recovers the sample variance after a single initial sample" do
+    model = PCA.fit(Nx.tensor([[1, 1]]), num_components: 1)
+    updated = PCA.partial_fit(model, Nx.tensor([[3, 1], [5, 1]]))
+
+    assert_all_close(updated.variance, Nx.tensor([4.0, 0.0]))
+    assert_all_close(updated.explained_variance_ratio, Nx.tensor([1.0]))
+  end
+
+  test "incremental_fit accounts for discarded variance across batches" do
+    batch = Nx.tensor([[-2, 0], [2, 0], [0, -1], [0, 1]])
+    model = PCA.incremental_fit([batch, batch, batch], num_components: 1)
+
+    assert_all_close(model.variance, Nx.tensor([24 / 11, 6 / 11]))
+    assert_all_close(model.explained_variance, Nx.tensor([24 / 11]))
+    assert_all_close(model.explained_variance_ratio, Nx.tensor([0.8]))
+  end
+
   test "incremental_fit" do
     batches = Nx.to_batched(x(), 2)
     model = PCA.incremental_fit(batches, num_components: 1)
