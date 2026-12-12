@@ -150,16 +150,27 @@ defmodule Scholar.Metrics.Classification do
         ]
       ]
 
-  accuracy_schema = [
-    normalize: [
-      type: :boolean,
-      default: true,
+  axes_schema = [
+    axes: [
+      type: {:custom, Scholar.Options, :axes, []},
       doc: """
-      If `true`, return the fraction of correctly classified samples.
-      Otherwise, return the number of correctly classified samples.
+      Axes to calculate the metric over. By default the metric is calculated over the whole tensors.
       """
     ]
   ]
+
+  accuracy_schema =
+    axes_schema ++
+      [
+        normalize: [
+          type: :boolean,
+          default: true,
+          doc: """
+          If `true`, return the fraction of correctly classified samples.
+          Otherwise, return the number of correctly classified samples.
+          """
+        ]
+      ]
 
   log_loss_schema =
     general_schema ++
@@ -201,16 +212,18 @@ defmodule Scholar.Metrics.Classification do
         ]
       ]
 
-  zero_one_loss_schema = [
-    normalize: [
-      type: :boolean,
-      default: true,
-      doc: """
-      If `true`, return the fraction of incorrectly classified samples.
-      Otherwise, return the number of incorrectly classified samples.
-      """
-    ]
-  ]
+  zero_one_loss_schema =
+    axes_schema ++
+      [
+        normalize: [
+          type: :boolean,
+          default: true,
+          doc: """
+          If `true`, return the fraction of incorrectly classified samples.
+          Otherwise, return the number of incorrectly classified samples.
+          """
+        ]
+      ]
 
   @general_schema NimbleOptions.new!(general_schema)
   @confusion_matrix_schema NimbleOptions.new!(confusion_matrix_schema)
@@ -222,6 +235,7 @@ defmodule Scholar.Metrics.Classification do
                                             precision_recall_fscore_support_schema
                                           )
   @brier_score_loss_schema NimbleOptions.new!(brier_score_loss_schema)
+  @binary_schema NimbleOptions.new!(axes_schema)
   @accuracy_schema NimbleOptions.new!(accuracy_schema)
   @log_loss_schema NimbleOptions.new!(log_loss_schema)
   @top_k_accuracy_score_schema NimbleOptions.new!(top_k_accuracy_score_schema)
@@ -232,6 +246,10 @@ defmodule Scholar.Metrics.Classification do
   @doc ~S"""
   Computes the accuracy of the given predictions
   for binary and multi-class classification problems.
+
+  ## Options
+
+  #{NimbleOptions.docs(@accuracy_schema)}
 
   ## Examples
 
@@ -256,20 +274,28 @@ defmodule Scholar.Metrics.Classification do
         u32
         6
       >
+
+      iex> y_true = Nx.tensor([[0, 1, 1], [0, 1, 0]], type: :u32)
+      iex> y_pred = Nx.tensor([[0, 1, 0], [1, 1, 0]], type: :u32)
+      iex> Scholar.Metrics.Classification.accuracy(y_true, y_pred, axes: [1])
+      #Nx.Tensor<
+        f32[2]
+        [0.6666667, 0.6666667]
+      >
   """
   deftransform accuracy(y_true, y_pred, opts \\ []) do
     accuracy_n(y_true, y_pred, NimbleOptions.validate!(opts, @accuracy_schema))
   end
 
   defnp accuracy_n(y_true, y_pred, opts) do
-    check_shape(y_true, y_pred)
+    assert_same_shape!(y_true, y_pred)
 
     case opts[:normalize] do
       true ->
-        Nx.mean(y_pred == y_true)
+        Nx.mean(y_pred == y_true, axes: opts[:axes])
 
       false ->
-        Nx.sum(y_pred == y_true)
+        Nx.sum(y_pred == y_true, axes: opts[:axes])
     end
   end
 
@@ -280,6 +306,10 @@ defmodule Scholar.Metrics.Classification do
   If the sum of true positives and false positives is 0, then the
   result is 0 to avoid zero division.
 
+  ## Options
+
+  #{NimbleOptions.docs(@binary_schema)}
+
   ## Examples
 
       iex> Scholar.Metrics.Classification.binary_precision(Nx.tensor([0, 1, 1, 1]), Nx.tensor([1, 0, 1, 1]))
@@ -288,11 +318,15 @@ defmodule Scholar.Metrics.Classification do
         0.6666667
       >
   """
-  defn binary_precision(y_true, y_pred) do
-    check_shape(y_true, y_pred)
+  deftransform binary_precision(y_true, y_pred, opts \\ []) do
+    binary_precision_n(y_true, y_pred, NimbleOptions.validate!(opts, @binary_schema))
+  end
 
-    true_positives = binary_true_positives(y_true, y_pred)
-    false_positives = binary_false_positives(y_true, y_pred)
+  defnp binary_precision_n(y_true, y_pred, opts) do
+    assert_same_shape!(y_true, y_pred)
+
+    true_positives = binary_true_positives(y_true, y_pred, opts[:axes])
+    false_positives = binary_false_positives(y_true, y_pred, opts[:axes])
 
     safe_division(true_positives, true_positives + false_positives)
   end
@@ -339,6 +373,10 @@ defmodule Scholar.Metrics.Classification do
   If the sum of true positives and false negatives is 0, then the
   result is 0 to avoid zero division.
 
+  ## Options
+
+  #{NimbleOptions.docs(@binary_schema)}
+
   ## Examples
 
       iex> Scholar.Metrics.Classification.binary_recall(Nx.tensor([0, 1, 1, 1]), Nx.tensor([1, 0, 1, 1]))
@@ -347,11 +385,15 @@ defmodule Scholar.Metrics.Classification do
         0.6666667
       >
   """
-  defn binary_recall(y_true, y_pred) do
-    check_shape(y_true, y_pred)
+  deftransform binary_recall(y_true, y_pred, opts \\ []) do
+    binary_recall_n(y_true, y_pred, NimbleOptions.validate!(opts, @binary_schema))
+  end
 
-    true_positives = binary_true_positives(y_true, y_pred)
-    false_negatives = binary_false_negatives(y_true, y_pred)
+  defnp binary_recall_n(y_true, y_pred, opts) do
+    assert_same_shape!(y_true, y_pred)
+
+    true_positives = binary_true_positives(y_true, y_pred, opts[:axes])
+    false_negatives = binary_false_negatives(y_true, y_pred, opts[:axes])
 
     safe_division(true_positives, false_negatives + true_positives)
   end
@@ -391,29 +433,33 @@ defmodule Scholar.Metrics.Classification do
     safe_division(true_positive, true_positive + false_negative)
   end
 
-  defnp binary_true_positives(y_true, y_pred) do
-    check_shape(y_true, y_pred)
-    Nx.sum(y_pred == y_true and y_pred == 1)
+  defnp binary_true_positives(y_true, y_pred, axes) do
+    assert_same_shape!(y_true, y_pred)
+    Nx.sum(y_pred == y_true and y_pred == 1, axes: axes)
   end
 
-  defnp binary_false_negatives(y_true, y_pred) do
-    check_shape(y_true, y_pred)
-    Nx.sum(y_pred != y_true and y_pred == 0)
+  defnp binary_false_negatives(y_true, y_pred, axes) do
+    assert_same_shape!(y_true, y_pred)
+    Nx.sum(y_pred != y_true and y_pred == 0, axes: axes)
   end
 
-  defnp binary_true_negatives(y_true, y_pred) do
-    check_shape(y_true, y_pred)
-    Nx.sum(y_pred == y_true and y_pred == 0)
+  defnp binary_true_negatives(y_true, y_pred, axes) do
+    assert_same_shape!(y_true, y_pred)
+    Nx.sum(y_pred == y_true and y_pred == 0, axes: axes)
   end
 
-  defnp binary_false_positives(y_true, y_pred) do
-    check_shape(y_true, y_pred)
-    Nx.sum(y_pred != y_true and y_pred == 1)
+  defnp binary_false_positives(y_true, y_pred, axes) do
+    assert_same_shape!(y_true, y_pred)
+    Nx.sum(y_pred != y_true and y_pred == 1, axes: axes)
   end
 
   @doc """
   Computes the sensitivity of the given predictions with respect
   to the given targets for binary classification problems.
+
+  ## Options
+
+  #{NimbleOptions.docs(@binary_schema)}
 
   ## Examples
 
@@ -423,9 +469,13 @@ defmodule Scholar.Metrics.Classification do
         0.6666667
       >
   """
-  defn binary_sensitivity(y_true, y_pred) do
-    check_shape(y_true, y_pred)
-    binary_recall(y_true, y_pred)
+  deftransform binary_sensitivity(y_true, y_pred, opts \\ []) do
+    binary_sensitivity_n(y_true, y_pred, NimbleOptions.validate!(opts, @binary_schema))
+  end
+
+  defnp binary_sensitivity_n(y_true, y_pred, opts) do
+    assert_same_shape!(y_true, y_pred)
+    binary_recall_n(y_true, y_pred, opts)
   end
 
   @doc """
@@ -462,6 +512,10 @@ defmodule Scholar.Metrics.Classification do
   If the sum of true negatives and false positives is 0, then the
   result is 0 to avoid zero division.
 
+  ## Options
+
+  #{NimbleOptions.docs(@binary_schema)}
+
   ## Examples
 
       iex> Scholar.Metrics.Classification.binary_specificity(Nx.tensor([0, 1, 1, 1]), Nx.tensor([1, 0, 1, 1]))
@@ -470,11 +524,15 @@ defmodule Scholar.Metrics.Classification do
         0.0
       >
   """
-  defn binary_specificity(y_true, y_pred) do
-    check_shape(y_true, y_pred)
+  deftransform binary_specificity(y_true, y_pred, opts \\ []) do
+    binary_specificity_n(y_true, y_pred, NimbleOptions.validate!(opts, @binary_schema))
+  end
 
-    true_negatives = binary_true_negatives(y_true, y_pred)
-    false_positives = binary_false_positives(y_true, y_pred)
+  defnp binary_specificity_n(y_true, y_pred, opts) do
+    assert_same_shape!(y_true, y_pred)
+
+    true_negatives = binary_true_negatives(y_true, y_pred, opts[:axes])
+    false_positives = binary_false_positives(y_true, y_pred, opts[:axes])
 
     safe_division(true_negatives, false_positives + true_negatives)
   end
@@ -911,12 +969,14 @@ defmodule Scholar.Metrics.Classification do
   end
 
   defnp zero_one_loss_n(y_true, y_pred, opts) do
+    assert_same_shape!(y_true, y_pred)
+
     case opts[:normalize] do
       true ->
-        1 - accuracy(y_true, y_pred, opts)
+        Nx.mean(y_pred != y_true, axes: opts[:axes])
 
       false ->
-        Nx.axis_size(y_true, 0) - accuracy(y_true, y_pred, opts)
+        Nx.sum(y_pred != y_true, axes: opts[:axes])
     end
   end
 
@@ -1460,10 +1520,10 @@ defmodule Scholar.Metrics.Classification do
   than random prediction, and -1 indicates total disagreement between prediction and observation.
   """
   defn mcc(y_true, y_pred) do
-    true_positives = binary_true_positives(y_true, y_pred)
-    true_negatives = binary_true_negatives(y_true, y_pred)
-    false_positives = binary_false_positives(y_true, y_pred)
-    false_negatives = binary_false_negatives(y_true, y_pred)
+    true_positives = binary_true_positives(y_true, y_pred, nil)
+    true_negatives = binary_true_negatives(y_true, y_pred, nil)
+    false_positives = binary_false_positives(y_true, y_pred, nil)
+    false_negatives = binary_false_negatives(y_true, y_pred, nil)
 
     mcc_numerator = true_positives * true_negatives - false_positives * false_negatives
 

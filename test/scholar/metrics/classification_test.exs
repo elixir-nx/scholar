@@ -49,6 +49,60 @@ defmodule Scholar.Metrics.ClassificationTest do
     assert_all_close(thresholds, Nx.tensor([1.3, 0.3, 0.2, 0.1]))
   end
 
+  describe "axes option" do
+    setup do
+      y_true = Nx.tensor([[1, 0, 1], [0, 0, 1]], type: :u32)
+      y_pred = Nx.tensor([[1, 0, 0], [1, 0, 1]], type: :u32)
+      %{y_true: y_true, y_pred: y_pred}
+    end
+
+    test "accuracy computes per-axis values", %{y_true: y_true, y_pred: y_pred} do
+      assert_all_close(
+        Classification.accuracy(y_true, y_pred, axes: [1]),
+        Nx.tensor([0.6666667, 0.6666667])
+      )
+
+      assert_all_close(
+        Classification.accuracy(y_true, y_pred, axes: [1], normalize: false),
+        Nx.tensor([2, 2])
+      )
+    end
+
+    test "zero_one_loss computes per-axis values", %{y_true: y_true, y_pred: y_pred} do
+      assert_all_close(
+        Classification.zero_one_loss(y_true, y_pred, axes: [1]),
+        Nx.tensor([0.33333334, 0.33333334])
+      )
+
+      assert_all_close(
+        Classification.zero_one_loss(y_true, y_pred, axes: [1], normalize: false),
+        Nx.tensor([1, 1])
+      )
+    end
+
+    test "binary metrics compute per-axis values", %{y_true: y_true, y_pred: y_pred} do
+      assert_all_close(
+        Classification.binary_precision(y_true, y_pred, axes: [1]),
+        Nx.tensor([1.0, 0.5])
+      )
+
+      assert_all_close(
+        Classification.binary_recall(y_true, y_pred, axes: [1]),
+        Nx.tensor([0.5, 1.0])
+      )
+
+      assert_all_close(
+        Classification.binary_sensitivity(y_true, y_pred, axes: [1]),
+        Nx.tensor([0.5, 1.0])
+      )
+
+      assert_all_close(
+        Classification.binary_specificity(y_true, y_pred, axes: [1]),
+        Nx.tensor([1.0, 0.5])
+      )
+    end
+  end
+
   describe "fbeta_score" do
     test "equals recall when beta is infinity" do
       beta = Nx.tensor(:infinity)
