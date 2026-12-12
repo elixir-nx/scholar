@@ -96,175 +96,108 @@ defmodule Scholar.Manifold.TSNETest do
     Nx.tensor([[1, 2, 3, 1], [2, 56, 2, 4]])
   end
 
-  test "all default params" do
-    embedding = TSNE.fit(x(), key: key())
-
-    expected =
-      Nx.tensor([
-        [26.624258, 19.865475],
-        [7.2313623, 125.000175],
-        [6.7475233, -105.86953],
-        [3.275706, 18.97251],
-        [11.54521, 4.4823136],
-        [-4.5520134, -112.40321],
-        [9.162769, -19.574976],
-        [-25.409979, 23.241692],
-        [-48.589386, 43.70725],
-        [13.964132, 2.5761309]
-      ])
-
-    assert_all_close(embedding, expected)
+  defp first_update(x, opts \\ []) do
+    opts = Keyword.merge([num_components: 1, perplexity: 2, num_iters: 3, key: key()], opts)
+    TSNE.fit(x, opts)
   end
 
-  test "test for wide matrix" do
-    embedding = TSNE.fit(x_wide(), key: key())
+  test "the first update excludes self-pairs from both probability distributions" do
+    x = Nx.f64([[0], [1], [3], [6]])
 
-    expected =
-      Nx.tensor([
-        [3679.796875, 0.0],
-        [-3679.796875, 0.0]
-      ])
+    # Solve for one bit of entropy over the three neighbors of each point,
+    # then take one gradient step from the standardized PCA projection.
+    expected = Nx.f64([[0.25971135], [0.16036774], [-0.08209443], [-0.33798466]])
+    result = Nx.Defn.jit_apply(&first_update/1, [x])
 
-    assert_all_close(embedding, expected)
+    assert Nx.type(result) == {:f, 64}
+    assert_all_close(result, expected, atol: 1.0e-5, rtol: 0)
+  end
+
+  test "keeps the bandwidth that meets the target perplexity" do
+    x = Nx.f64([[0], [1], [3], [6]])
+
+    # At this scale the first row reaches perplexity 2 at the first midpoint.
+    scaled = Nx.multiply(x, 3222.13)
+    assert_all_close(first_update(scaled), first_update(x), atol: 1.0e-5, rtol: 0)
+  end
+
+  test "coincident neighbors are distinct from self-pairs" do
+    x = Nx.f64([[0], [0], [0], [6]])
+    expected = Nx.f64([[0.15390233], [0.15390233], [0.15390233], [-0.46170699]])
+    assert_all_close(first_update(x, perplexity: 1), expected, atol: 1.0e-5, rtol: 0)
+  end
+
+  test "requires a neighbor" do
+    assert_raise ArgumentError, "t-SNE requires at least two samples", fn ->
+      TSNE.fit(Nx.tensor([[1, 2]]), init: :random, key: key())
+    end
+  end
+
+  test "all default params" do
+    {x, _} = Nx.Random.normal(key(), shape: {32, 4}, type: :f64)
+    embedding = TSNE.fit(x, key: key())
+
+    # Pairwise forces cancel, so the centered initialization stays centered.
+    assert Nx.shape(embedding) == {32, 2}
+    assert_all_close(Nx.mean(embedding, axes: [0]), Nx.f64([0, 0]), atol: 1.0e-8)
+    assert Nx.to_number(Nx.variance(embedding)) > 0
+  end
+
+  test "two samples have only each other as neighbors" do
+    embedding = TSNE.fit(x_wide(), perplexity: 1, exaggeration: 1.0, key: key())
+
+    # P and Q both put half their mass on each ordered pair. The gradient is zero.
+    assert_all_close(Nx.abs(embedding), Nx.tensor([[1.0e-4, 0.0], [1.0e-4, 0.0]]), atol: 1.0e-8)
   end
 
   test "non-default num_components" do
-    embedding = TSNE.fit(x(), num_components: 3, key: key())
+    embedding = TSNE.fit(x(), num_components: 3, perplexity: 5, num_iters: 3, key: key())
 
-    expected =
-      Nx.tensor([
-        [-11.359194, 7.4087677, -17.168674],
-        [-12.452309, -1.8195397, -14.261564],
-        [1.1076221, -0.3092687, 2.3974252],
-        [-3.3564603, 8.644908, 0.8048332],
-        [-1.877972, -0.43198556, 1.0395823],
-        [16.403553, -11.9388275, 28.005241],
-        [4.7956333, -4.5231276, -2.0511117],
-        [3.2131214, -2.262501, 4.811961],
-        [-1.4362941, 1.422894, 2.460823],
-        [4.964242, 3.8087711, -6.038304]
-      ])
-
-    assert_all_close(embedding, expected)
-  end
-
-  test "non-default perplexity" do
-    embedding = TSNE.fit(x(), perplexity: 5, key: key())
-
-    expected =
-      Nx.tensor([
-        [15.49334, 3.2079825],
-        [-14.256812, 6.324176],
-        [-50.894165, 2.4738219],
-        [-13.726336, 92.17763],
-        [1.91029, 4.4897676],
-        [-12.18758, 6.168763],
-        [37.988487, 4.4978523],
-        [27.960081, -104.27015],
-        [-12.145978, -114.61424],
-        [19.859037, 99.545425]
-      ])
-
-    assert_all_close(embedding, expected)
+    assert Nx.shape(embedding) == {10, 3}
+    assert_all_close(embedding[0], Nx.tensor([0.14200315, 0.11443196, -0.01665626]))
   end
 
   test "non-default learning_rate" do
-    embedding = TSNE.fit(x(), learning_rate: 100, key: key())
-
-    expected =
-      Nx.tensor([
-        [-7.6058984, 4.696462],
-        [-0.041617353, -0.62785864],
-        [2.6134758, -0.27198207],
-        [4.8323083, -10.783816],
-        [-2.763072, -5.85115],
-        [1.7537096, 2.2231882],
-        [7.6389227, -2.1717873],
-        [-0.98334146, 7.6584444],
-        [-2.3080673, 8.35391],
-        [-3.136303, -3.2254162]
-      ])
-
-    assert_all_close(embedding, expected)
+    x = Nx.f64([[0], [1], [3], [6]])
+    expected = Nx.f64([[0.05185498], [0.03202118], [-0.01640143], [-0.06747473]])
+    assert_all_close(first_update(x, learning_rate: 100), expected, atol: 1.0e-5, rtol: 0)
   end
 
-  test "non-default max_iter" do
-    embedding = TSNE.fit(x(), num_iters: 333, key: key())
+  test "separates two groups after early exaggeration" do
+    x = Nx.f64([[-10], [-9], [-8], [8], [9], [10]])
 
-    expected =
-      Nx.tensor([
-        [-128.23138, -46.715855],
-        [-44.670666, -0.673826],
-        [52.540527, 12.468188],
-        [100.58736, -9.230161],
-        [5.02711, -21.009733],
-        [4.690237, -6.193237],
-        [37.759094, 3.4979122],
-        [104.32297, 23.157623],
-        [1.7832177, 16.73395],
-        [-133.80882, 27.963093]
-      ])
+    embedding =
+      TSNE.fit(x,
+        num_components: 1,
+        perplexity: 2,
+        learning_rate: 0.1,
+        num_iters: 333,
+        key: key()
+      )
 
-    assert_all_close(embedding, expected)
+    {left, right} = Nx.split(embedding, 3)
+    assert Nx.to_number(Nx.abs(Nx.subtract(Nx.mean(left), Nx.mean(right)))) > 4
+    assert Nx.to_number(Nx.standard_deviation(left)) < 0.01
+    assert Nx.to_number(Nx.standard_deviation(right)) < 0.01
   end
 
-  test "non-default init" do
-    embedding = TSNE.fit(x(), init: :random, key: key())
+  test "random initialization is reproducible with the same key" do
+    fit = fn key -> TSNE.fit(x(), init: :random, perplexity: 5, num_iters: 3, key: key) end
+    embedding = fit.(key())
 
-    expected =
-      Nx.tensor([
-        [38.854156494140625, 11.647615432739258],
-        [-39.01084899902344, 22.512563705444336],
-        [-4.631128787994385, -13.433853149414062],
-        [2.03011417388916, -93.71247863769531],
-        [10.467113494873047, 98.7517318725586],
-        [3.545462131500244, -34.66740417480469],
-        [-19.03029441833496, -11.284887313842773],
-        [27.721479415893555, -39.655216217041016],
-        [-11.430142402648926, 58.133052825927734],
-        [-8.513893127441406, 1.7104759216308594]
-      ])
-
-    assert_all_close(embedding, expected)
+    assert_all_close(embedding, fit.(key()))
+    refute Nx.to_number(Nx.all_close(embedding, fit.(Nx.Random.key(43)))) == 1
   end
 
   test "non-default metric" do
-    embedding = TSNE.fit(x(), key: key(), metric: :chebyshev)
-
-    expected =
-      Nx.tensor([
-        [18.05225, 13.80089],
-        [-39.715992, -92.633835],
-        [60.17488, 66.55444],
-        [18.47681, -4.6219673],
-        [1.2352886, 38.216507],
-        [-41.346573, -90.43653],
-        [-23.056387, 5.4555817],
-        [1.8548222, 21.177742],
-        [10.677628, 17.89513],
-        [-6.346525, 24.595703]
-      ])
-
-    assert_all_close(embedding, expected)
+    x = Nx.f64([[0], [1], [3], [6]])
+    expected = Nx.f64([[0.26890908], [0.13162177], [-0.04132865], [-0.35920220]])
+    assert_all_close(first_update(x, metric: :chebyshev), expected, atol: 1.0e-5, rtol: 0)
   end
 
   test "non-default exaggeration" do
-    embedding = TSNE.fit(x(), key: key(), exaggeration: 4.5)
-
-    expected =
-      Nx.tensor([
-        [-52.67018, -39.45651],
-        [-7.6991243, -49.71643],
-        [25.207722, 67.789856],
-        [-13.113696, -0.013475835],
-        [-3.74257, -36.64886],
-        [34.781425, -6.919348],
-        [-10.979134, -48.823048],
-        [26.231728, 67.21901],
-        [9.146956, 97.36647],
-        [-7.1632056, -50.79817]
-      ])
-
-    assert_all_close(embedding, expected)
+    x = Nx.f64([[0], [1], [3], [6]])
+    expected = Nx.f64([[0.07680349], [0.04812551], [-0.02892917], [-0.09599983]])
+    assert_all_close(first_update(x, exaggeration: 4.5), expected, atol: 1.0e-5, rtol: 0)
   end
 end

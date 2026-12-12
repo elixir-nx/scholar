@@ -26,7 +26,7 @@ defmodule Scholar.Manifold.TSNE do
       doc: ~S"""
       The perplexity is related to the number of nearest neighbors that is used in other manifold learning algorithms.
       Larger datasets usually require a larger perplexity.
-      Consider selecting a value between 5 and 50.
+      Choose a value smaller than the number of samples, typically between 5 and 50.
       """
     ],
     learning_rate: [
@@ -88,7 +88,7 @@ defmodule Scholar.Manifold.TSNE do
   @opts_schema NimbleOptions.new!(opts_schema)
 
   @doc """
-  Fits tSNE for sample inputs `x`.
+  Fits t-SNE for at least two samples in `x`.
 
   ## Options
 
@@ -102,16 +102,9 @@ defmodule Scholar.Manifold.TSNE do
 
       iex> x = Nx.iota({4, 5})
       iex> key = Nx.Random.key(42)
-      iex> Scholar.Manifold.TSNE.fit(x, num_components: 2, key: key)
-      #Nx.Tensor<
-        f32[4][2]
-        [
-          [2197.1543, 0.0],
-          [1055.1483, 0.0],
-          [-1055.1483, 0.0],
-          [-2197.1543, 0.0]
-        ]
-      >
+      iex> embedding = Scholar.Manifold.TSNE.fit(x, perplexity: 2, key: key)
+      iex> Nx.shape(embedding)
+      {4, 2}
   """
   deftransform fit(x, opts \\ []) do
     opts = NimbleOptions.validate!(opts, @opts_schema)
@@ -125,7 +118,12 @@ defmodule Scholar.Manifold.TSNE do
        opts[:exaggeration], opts[:init]}
 
     x = to_float(x)
-    {n, _dims} = Nx.shape(x)
+
+    n =
+      case Nx.shape(x) do
+        {1, _} -> raise ArgumentError, "t-SNE requires at least two samples"
+        {n, _} -> n
+      end
 
     y1 =
       case init do
@@ -188,17 +186,10 @@ defmodule Scholar.Manifold.TSNE do
   end
 
   defnp p_conditional(distances, sigmas) do
-    arg = -distances / (2 * Nx.reshape(sigmas, {:auto, 1})) ** 2
-    {n, _} = Nx.shape(arg)
-
-    # Set diagonal to a large negative number so it becomes 0 after applying exp()
-    min_value = Nx.Constants.min_finite(Nx.type(arg))
-    arg_with_min_diag = Nx.put_diagonal(arg, Nx.broadcast(min_value, {n}))
-
-    stabilization_constant = Nx.reduce_max(arg_with_min_diag, axes: [1], keep_axes: true)
-    arg = arg - stabilization_constant
-
-    p = Nx.exp(arg)
+    # Tied nearest neighbors can drive the squared bandwidth down to zero.
+    scale = (2 * Nx.reshape(sigmas, {:auto, 1})) ** 2
+    scale = Nx.max(scale, Nx.Constants.smallest_positive_normal(Nx.type(scale)))
+    p = Nx.exp(-distances / scale)
     p / Nx.sum(p, axes: [1], keep_axes: true)
   end
 
@@ -237,31 +228,21 @@ defmodule Scholar.Manifold.TSNE do
     {low, high, max_iters, tol} = {opts[:low], opts[:high], opts[:max_iters], opts[:tol]}
 
     {low, high, _} =
-      while {
-              low = low,
-              high = high,
-              {max_iters, tol,
-               perplexity_val =
-                 Nx.Constants.infinity(
-                   Nx.Type.to_floating(
-                     Nx.Type.merge(Nx.type(target_perplexity), Nx.type(distances))
-                   )
-                 ), distances, target_perplexity, i = 0}
-            },
-            i < max_iters and Nx.abs(perplexity_val - target_perplexity) > tol do
+      while {low = low, high = high, {max_iters, tol, distances, target_perplexity, i = 0}},
+            i < max_iters and low < high do
         mid = (low + high) / 2
 
         condition_matrix = p_conditional(distances, Nx.new_axis(mid, 0))
         perplexity_val = perplexity(condition_matrix) |> Nx.reshape({})
 
         {low, high} =
-          if perplexity_val > target_perplexity do
-            {low, mid}
-          else
-            {mid, high}
+          cond do
+            Nx.abs(perplexity_val - target_perplexity) <= tol -> {mid, mid}
+            perplexity_val > target_perplexity -> {low, mid}
+            true -> {mid, high}
           end
 
-        {low, high, {max_iters, tol, perplexity_val, distances, target_perplexity, i + 1}}
+        {low, high, {max_iters, tol, distances, target_perplexity, i + 1}}
       end
 
     (high + low) / 2
@@ -271,8 +252,8 @@ defmodule Scholar.Manifold.TSNE do
     distances = pairwise_dist(y, opts)
     n = Nx.axis_size(distances, 0)
     inv_distances = 1 / (1 + distances)
-    inv_distances = inv_distances / Nx.sum(inv_distances)
-    Nx.put_diagonal(inv_distances, Nx.broadcast(0, {n}))
+    inv_distances = Nx.put_diagonal(inv_distances, Nx.broadcast(0, {n}))
+    inv_distances / Nx.sum(inv_distances)
   end
 
   defnp gradient(p, q, y, opts) do
@@ -306,6 +287,12 @@ defmodule Scholar.Manifold.TSNE do
   defnp p_joint(x, perplexity, opts) do
     {n, _} = Nx.shape(x)
     distances = pairwise_dist(x, opts)
+
+    # Exclude each point before the bandwidth search takes individual rows.
+    # Shifting by the nearest neighbor keeps the largest exponential at one.
+    distances = Nx.put_diagonal(distances, Nx.broadcast(Nx.Constants.infinity(Nx.type(x)), {n}))
+    distances = distances - Nx.reduce_min(distances, axes: [1], keep_axes: true)
+
     sigmas = find_sigmas(distances, perplexity)
     p_cond = p_conditional(distances, sigmas)
     (p_cond + Nx.transpose(p_cond)) / (2 * n)
