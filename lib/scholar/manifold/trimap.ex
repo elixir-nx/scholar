@@ -439,7 +439,7 @@ defmodule Scholar.Manifold.Trimap do
 
     vel = gamma * vel - lr * gain * grad
     embedding = embedding + vel
-    {embedding, gain, vel}
+    {embedding, vel, gain}
   end
 
   defnp trimap_metrics(embedding, triplets, weights) do
