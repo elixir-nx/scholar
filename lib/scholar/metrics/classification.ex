@@ -9,19 +9,54 @@ defmodule Scholar.Metrics.Classification do
   All of the functions in this module are implemented as
   numerical functions and can be JIT or AOT compiled with
   any supported `Nx` compiler.
+
+  ## Batching
+
+  Most metrics accept an `:axes` option, which lists the axes holding
+  the samples. The metric is computed over those axes and the remaining
+  axes are treated as batch axes. By default, the metric is computed
+  over all elements of the given tensors.
+
+  Note this differs from scikit-learn for 2-dimensional inputs without
+  `:axes`: scikit-learn treats them as multilabel indicators, so its
+  `accuracy_score` and `zero_one_loss` compare whole rows (subset accuracy),
+  while this module compares individual elements. Scikit's subset accuracy
+  can be computed with:
+
+      Nx.mean(Nx.all(Nx.equal(y_true, y_pred), axes: [1]))
+
+  The curve-based metrics (`roc_curve/4`, `precision_recall_curve/4`,
+  `det_curve/4`, and the scores built on top of them) do not support
+  batching, as the length of their outputs depends on the data.
   """
 
   import Nx.Defn, except: [assert_shape: 2, assert_shape_pattern: 2]
   import Scholar.Shared
   alias Scholar.Integrate
 
-  general_schema = [
-    num_classes: [
-      required: true,
-      type: :pos_integer,
-      doc: "Number of classes contained in the input tensors"
+  axes_schema = [
+    axes: [
+      type: {:custom, Scholar.Options, :axes, []},
+      doc: """
+      Axes to calculate the metric over. By default the metric is calculated
+      over the whole tensors. The remaining axes are treated as batch axes.
+      """
     ]
   ]
+
+  general_schema =
+    axes_schema ++
+      [
+        num_classes: [
+          required: true,
+          type: :pos_integer,
+          doc: "Number of classes contained in the input tensors"
+        ]
+      ]
+
+  sample_weights_type =
+    {:or,
+     [{:custom, Scholar.Options, :weights, []}, {:custom, Scholar.Options, :multi_weights, []}]}
 
   f1_score_schema =
     general_schema ++
@@ -83,9 +118,10 @@ defmodule Scholar.Metrics.Classification do
     general_schema ++
       [
         sample_weights: [
-          type: {:custom, Scholar.Options, :weights, []},
+          type: sample_weights_type,
           doc: """
-          Sample weights of the observations.
+          Sample weights of the observations. Either a scalar or
+          a tensor (or list) with the same shape as `y_true`.
           """
         ],
         normalize: [
@@ -97,30 +133,34 @@ defmodule Scholar.Metrics.Classification do
         ]
       ]
 
-  brier_score_loss_schema = [
-    sample_weights: [
-      type: {:custom, Scholar.Options, :weights, []},
-      default: 1.0,
-      doc: """
-      Sample weights of the observations.
-      """
-    ],
-    pos_label: [
-      type: :integer,
-      default: 1,
-      doc: """
-      Label of the positive class.
-      """
-    ]
-  ]
+  brier_score_loss_schema =
+    axes_schema ++
+      [
+        sample_weights: [
+          type: sample_weights_type,
+          default: 1.0,
+          doc: """
+          Sample weights of the observations. Either a scalar or
+          a tensor (or list) with the same shape as `y_true`.
+          """
+        ],
+        pos_label: [
+          type: :integer,
+          default: 1,
+          doc: """
+          Label of the positive class.
+          """
+        ]
+      ]
 
   balanced_accuracy_schema =
     general_schema ++
       [
         sample_weights: [
-          type: {:custom, Scholar.Options, :weights, []},
+          type: sample_weights_type,
           doc: """
-          Sample weights of the observations.
+          Sample weights of the observations. Either a scalar or
+          a tensor (or list) with the same shape as `y_true`.
           """
         ],
         adjusted: [
@@ -137,9 +177,10 @@ defmodule Scholar.Metrics.Classification do
     general_schema ++
       [
         weights: [
-          type: {:custom, Scholar.Options, :weights, []},
+          type: sample_weights_type,
           doc: """
-          Weighting to calculate the score.
+          Sample weights of the observations. Either a scalar or
+          a tensor (or list) with the same shape as `y1`.
           """
         ],
         weighting_type: [
@@ -149,15 +190,6 @@ defmodule Scholar.Metrics.Classification do
           """
         ]
       ]
-
-  axes_schema = [
-    axes: [
-      type: {:custom, Scholar.Options, :axes, []},
-      doc: """
-      Axes to calculate the metric over. By default the metric is calculated over the whole tensors.
-      """
-    ]
-  ]
 
   accuracy_schema =
     axes_schema ++
@@ -184,10 +216,11 @@ defmodule Scholar.Metrics.Classification do
           """
         ],
         sample_weights: [
-          type: {:custom, Scholar.Options, :weights, []},
+          type: sample_weights_type,
           default: 1.0,
           doc: """
-          Sample weights of the observations.
+          Sample weights of the observations. Either a scalar or
+          a tensor (or list) with the same shape as `y_true`.
           """
         ]
       ]
@@ -235,7 +268,7 @@ defmodule Scholar.Metrics.Classification do
                                             precision_recall_fscore_support_schema
                                           )
   @brier_score_loss_schema NimbleOptions.new!(brier_score_loss_schema)
-  @binary_schema NimbleOptions.new!(axes_schema)
+  @axes_schema NimbleOptions.new!(axes_schema)
   @accuracy_schema NimbleOptions.new!(accuracy_schema)
   @log_loss_schema NimbleOptions.new!(log_loss_schema)
   @top_k_accuracy_score_schema NimbleOptions.new!(top_k_accuracy_score_schema)
@@ -308,7 +341,7 @@ defmodule Scholar.Metrics.Classification do
 
   ## Options
 
-  #{NimbleOptions.docs(@binary_schema)}
+  #{NimbleOptions.docs(@axes_schema)}
 
   ## Examples
 
@@ -319,7 +352,7 @@ defmodule Scholar.Metrics.Classification do
       >
   """
   deftransform binary_precision(y_true, y_pred, opts \\ []) do
-    binary_precision_n(y_true, y_pred, NimbleOptions.validate!(opts, @binary_schema))
+    binary_precision_n(y_true, y_pred, NimbleOptions.validate!(opts, @axes_schema))
   end
 
   defnp binary_precision_n(y_true, y_pred, opts) do
@@ -357,11 +390,9 @@ defmodule Scholar.Metrics.Classification do
   end
 
   defnp precision_n(y_true, y_pred, opts) do
-    check_shape(y_true, y_pred)
-
-    cm = confusion_matrix(y_true, y_pred, opts)
+    cm = confusion_matrix_n(y_true, y_pred, Nx.u32(1), opts)
     true_positives = Nx.take_diagonal(cm)
-    false_positives = Nx.sum(cm, axes: [0]) - true_positives
+    false_positives = Nx.sum(cm, axes: [-2]) - true_positives
 
     safe_division(true_positives, true_positives + false_positives)
   end
@@ -375,7 +406,7 @@ defmodule Scholar.Metrics.Classification do
 
   ## Options
 
-  #{NimbleOptions.docs(@binary_schema)}
+  #{NimbleOptions.docs(@axes_schema)}
 
   ## Examples
 
@@ -386,7 +417,7 @@ defmodule Scholar.Metrics.Classification do
       >
   """
   deftransform binary_recall(y_true, y_pred, opts \\ []) do
-    binary_recall_n(y_true, y_pred, NimbleOptions.validate!(opts, @binary_schema))
+    binary_recall_n(y_true, y_pred, NimbleOptions.validate!(opts, @axes_schema))
   end
 
   defnp binary_recall_n(y_true, y_pred, opts) do
@@ -424,32 +455,26 @@ defmodule Scholar.Metrics.Classification do
   end
 
   defnp recall_n(y_true, y_pred, opts) do
-    check_shape(y_pred, y_true)
-
-    cm = confusion_matrix(y_true, y_pred, opts)
+    cm = confusion_matrix_n(y_true, y_pred, Nx.u32(1), opts)
     true_positive = Nx.take_diagonal(cm)
-    false_negative = Nx.sum(cm, axes: [1]) - true_positive
+    false_negative = Nx.sum(cm, axes: [-1]) - true_positive
 
     safe_division(true_positive, true_positive + false_negative)
   end
 
   defnp binary_true_positives(y_true, y_pred, axes) do
-    assert_same_shape!(y_true, y_pred)
     Nx.sum(y_pred == y_true and y_pred == 1, axes: axes)
   end
 
   defnp binary_false_negatives(y_true, y_pred, axes) do
-    assert_same_shape!(y_true, y_pred)
     Nx.sum(y_pred != y_true and y_pred == 0, axes: axes)
   end
 
   defnp binary_true_negatives(y_true, y_pred, axes) do
-    assert_same_shape!(y_true, y_pred)
     Nx.sum(y_pred == y_true and y_pred == 0, axes: axes)
   end
 
   defnp binary_false_positives(y_true, y_pred, axes) do
-    assert_same_shape!(y_true, y_pred)
     Nx.sum(y_pred != y_true and y_pred == 1, axes: axes)
   end
 
@@ -459,7 +484,7 @@ defmodule Scholar.Metrics.Classification do
 
   ## Options
 
-  #{NimbleOptions.docs(@binary_schema)}
+  #{NimbleOptions.docs(@axes_schema)}
 
   ## Examples
 
@@ -470,11 +495,10 @@ defmodule Scholar.Metrics.Classification do
       >
   """
   deftransform binary_sensitivity(y_true, y_pred, opts \\ []) do
-    binary_sensitivity_n(y_true, y_pred, NimbleOptions.validate!(opts, @binary_schema))
+    binary_sensitivity_n(y_true, y_pred, NimbleOptions.validate!(opts, @axes_schema))
   end
 
   defnp binary_sensitivity_n(y_true, y_pred, opts) do
-    assert_same_shape!(y_true, y_pred)
     binary_recall_n(y_true, y_pred, opts)
   end
 
@@ -501,8 +525,7 @@ defmodule Scholar.Metrics.Classification do
   end
 
   defnp sensitivity_n(y_true, y_pred, opts) do
-    check_shape(y_pred, y_true)
-    recall(y_true, y_pred, opts)
+    recall_n(y_true, y_pred, opts)
   end
 
   @doc """
@@ -514,7 +537,7 @@ defmodule Scholar.Metrics.Classification do
 
   ## Options
 
-  #{NimbleOptions.docs(@binary_schema)}
+  #{NimbleOptions.docs(@axes_schema)}
 
   ## Examples
 
@@ -525,7 +548,7 @@ defmodule Scholar.Metrics.Classification do
       >
   """
   deftransform binary_specificity(y_true, y_pred, opts \\ []) do
-    binary_specificity_n(y_true, y_pred, NimbleOptions.validate!(opts, @binary_schema))
+    binary_specificity_n(y_true, y_pred, NimbleOptions.validate!(opts, @axes_schema))
   end
 
   defnp binary_specificity_n(y_true, y_pred, opts) do
@@ -563,24 +586,28 @@ defmodule Scholar.Metrics.Classification do
   end
 
   defnp specificity_n(y_true, y_pred, opts) do
-    check_shape(y_pred, y_true)
-
-    cm = confusion_matrix(y_true, y_pred, opts)
+    cm = confusion_matrix_n(y_true, y_pred, Nx.u32(1), opts)
     true_positive = Nx.take_diagonal(cm)
-    false_positive = Nx.sum(cm, axes: [0]) - true_positive
-    false_negative = Nx.sum(cm, axes: [1]) - true_positive
-    true_negative = Nx.sum(cm) - (false_negative + false_positive + true_positive)
+    false_positive = Nx.sum(cm, axes: [-2]) - true_positive
+    false_negative = Nx.sum(cm, axes: [-1]) - true_positive
+    total = Nx.new_axis(Nx.sum(cm, axes: [-2, -1]), -1)
+    true_negative = total - (false_negative + false_positive + true_positive)
 
     safe_division(true_negative, false_positive + true_negative)
   end
 
   @doc """
-  Calculates the confusion matrix given rank-1 tensors which represent
+  Calculates the confusion matrix given tensors which represent
   the expected (`y_true`) and predicted (`y_pred`) classes.
+
+  The result has shape `{num_classes, num_classes}`, where rows are
+  the true classes and columns are the predicted classes. When `:axes`
+  is given, the remaining axes are batch axes and the result has shape
+  `batch_shape ++ {num_classes, num_classes}`.
 
   ## Options
 
-  #{NimbleOptions.docs(@general_schema)}
+  #{NimbleOptions.docs(@confusion_matrix_schema)}
 
   ## Examples
 
@@ -608,42 +635,127 @@ defmodule Scholar.Metrics.Classification do
           [0.0, 0.0, 0.8695652]
         ]
       >
+
+      iex> y_true = Nx.tensor([[0, 0, 1], [1, 1, 0]], type: :u32)
+      iex> y_pred = Nx.tensor([[0, 1, 1], [1, 0, 0]], type: :u32)
+      iex> Scholar.Metrics.Classification.confusion_matrix(y_true, y_pred, num_classes: 2, axes: [1])
+      #Nx.Tensor<
+        u32[2][2][2]
+        [
+          [
+            [1, 1],
+            [0, 1]
+          ],
+          [
+            [1, 0],
+            [1, 1]
+          ]
+        ]
+      >
   """
   deftransform confusion_matrix(y_true, y_pred, opts \\ []) do
     opts = NimbleOptions.validate!(opts, @confusion_matrix_schema)
-
-    weights =
-      if opts[:sample_weights] == nil,
-        do: Nx.u32(1),
-        else: validate_weights(opts[:sample_weights], Nx.axis_size(y_true, 0))
-
+    weights = validate_sample_weights(opts[:sample_weights], y_true, Nx.u32(1))
     confusion_matrix_n(y_true, y_pred, weights, opts)
   end
 
   defnp confusion_matrix_n(y_true, y_pred, weights, opts) do
-    check_shape(y_pred, y_true)
-
+    assert_same_shape!(y_true, y_pred)
     num_classes = check_num_classes(opts[:num_classes])
 
-    zeros = Nx.broadcast(Nx.u32(0), {num_classes, num_classes})
-    indices = Nx.stack([y_true, y_pred], axis: 1)
-    updates = Nx.broadcast(Nx.u32(1), y_true) * weights
+    weights = Nx.broadcast(weights, y_true)
+    {y_true, batch_shape} = flatten_batch(y_true, opts[:axes])
+    {y_pred, _} = flatten_batch(y_pred, opts[:axes])
+    {weights, _} = flatten_batch(weights, opts[:axes])
 
-    cm = Nx.indexed_add(zeros, indices, updates)
+    {batch_size, num_samples} = Nx.shape(y_true)
+    batch_index = Nx.iota({batch_size, num_samples}, axis: 0)
+
+    indices =
+      Nx.stack([batch_index, y_true, y_pred], axis: -1)
+      |> Nx.reshape({batch_size * num_samples, 3})
+
+    updates = Nx.reshape(Nx.u32(1) * weights, {batch_size * num_samples})
+    zeros = Nx.broadcast(Nx.u32(0), {batch_size, num_classes, num_classes})
+
+    cm =
+      zeros
+      |> Nx.indexed_add(indices, updates)
+      |> Nx.reshape(append_shape(batch_shape, {num_classes, num_classes}))
 
     case opts[:normalize] do
       true ->
-        cm / Nx.sum(cm, axes: [1], keep_axes: true)
+        cm / Nx.sum(cm, axes: [-1], keep_axes: true)
 
       :predicted ->
-        cm / Nx.sum(cm, axes: [0], keep_axes: true)
+        cm / Nx.sum(cm, axes: [-2], keep_axes: true)
 
       :all ->
-        cm / Nx.sum(cm)
+        cm / Nx.sum(cm, axes: [-2, -1], keep_axes: true)
 
       _ ->
         cm
     end
+  end
+
+  # Moves the reduction axes to the end and flattens them, as well
+  # as the batch axes, returning a `{batch_size, num_samples}` tensor
+  # and the original batch shape.
+  deftransformp flatten_batch(tensor, axes) do
+    shape = Nx.shape(tensor)
+    rank = tuple_size(shape)
+    all_axes = Enum.to_list(0..(rank - 1)//1)
+    axes = if axes == nil, do: all_axes, else: normalize_axes(axes, rank)
+    batch_axes = all_axes -- axes
+
+    batch_shape = List.to_tuple(Enum.map(batch_axes, &elem(shape, &1)))
+    batch_size = Enum.reduce(batch_axes, 1, &(elem(shape, &1) * &2))
+    num_samples = Enum.reduce(axes, 1, &(elem(shape, &1) * &2))
+
+    tensor =
+      tensor
+      |> Nx.transpose(axes: batch_axes ++ axes)
+      |> Nx.reshape({batch_size, num_samples})
+
+    {tensor, batch_shape}
+  end
+
+  deftransformp append_shape(shape, suffix) do
+    List.to_tuple(Tuple.to_list(shape) ++ Tuple.to_list(suffix))
+  end
+
+  defp normalize_axes(axes, rank) do
+    axes =
+      Enum.map(axes, fn axis ->
+        normalized = if is_integer(axis) and axis < 0, do: axis + rank, else: axis
+
+        if not is_integer(normalized) or normalized < 0 or normalized >= rank do
+          raise ArgumentError, "given axis (#{inspect(axis)}) invalid for tensor of rank #{rank}"
+        end
+
+        normalized
+      end)
+
+    if Enum.uniq(axes) != axes do
+      raise ArgumentError, "axes #{inspect(axes)} must be unique"
+    end
+
+    axes
+  end
+
+  defp validate_sample_weights(nil, _y_true, default), do: default
+
+  defp validate_sample_weights(weights, y_true, _default) do
+    weights = if is_list(weights), do: Nx.tensor(weights), else: weights
+    shape = Nx.shape(y_true)
+
+    if Nx.shape(weights) not in [{}, shape] do
+      raise ArgumentError,
+            "expected sample weights to be a scalar or to have the same shape as the " <>
+              "targets #{inspect(shape)}, got: #{inspect(Nx.shape(weights))}"
+    end
+
+    weights
   end
 
   @doc """
@@ -673,24 +785,19 @@ defmodule Scholar.Metrics.Classification do
   """
   deftransform balanced_accuracy_score(y_true, y_pred, opts \\ []) do
     opts = NimbleOptions.validate!(opts, @balanced_accuracy_schema)
-
-    balanced_accuracy_score_n(y_true, y_pred, opts)
+    {weights, opts} = Keyword.pop(opts, :sample_weights)
+    weights = validate_sample_weights(weights, y_true, Nx.u32(1))
+    balanced_accuracy_score_n(y_true, y_pred, weights, opts)
   end
 
-  defnp balanced_accuracy_score_n(y_true, y_pred, opts) do
-    check_shape(y_pred, y_true)
-
-    cm =
-      confusion_matrix(y_true, y_pred,
-        sample_weights: opts[:sample_weights],
-        num_classes: opts[:num_classes]
-      )
+  defnp balanced_accuracy_score_n(y_true, y_pred, weights, opts) do
+    cm = confusion_matrix_n(y_true, y_pred, weights, opts)
 
     per_class = Nx.take_diagonal(cm)
-    sums = Nx.sum(cm, axes: [1])
-    num_zeros = Nx.sum(sums == 0)
+    sums = Nx.sum(cm, axes: [-1])
+    num_zeros = Nx.sum(sums == 0, axes: [-1])
     per_class = per_class / Nx.select(sums == 0, Nx.f32(1), sums)
-    score = Nx.sum(per_class) / (opts[:num_classes] - num_zeros)
+    score = Nx.sum(per_class, axes: [-1]) / (opts[:num_classes] - num_zeros)
 
     if opts[:adjusted] do
       num_classes = opts[:num_classes] - num_zeros
@@ -702,7 +809,7 @@ defmodule Scholar.Metrics.Classification do
   end
 
   @doc """
-  Calculates F-beta score given rank-1 tensors which represent
+  Calculates F-beta score given tensors which represent
   the expected (`y_true`) and predicted (`y_pred`) classes.
 
   If all examples are true negatives, then the result is 0 to
@@ -774,14 +881,14 @@ defmodule Scholar.Metrics.Classification do
 
   defnp fbeta_score_v(confusion_matrix, average) do
     true_positive = Nx.take_diagonal(confusion_matrix)
-    false_positive = Nx.sum(confusion_matrix, axes: [0]) - true_positive
-    false_negative = Nx.sum(confusion_matrix, axes: [1]) - true_positive
+    false_positive = Nx.sum(confusion_matrix, axes: [-2]) - true_positive
+    false_negative = Nx.sum(confusion_matrix, axes: [-1]) - true_positive
 
     case average do
       :micro ->
-        true_positive = Nx.sum(true_positive)
-        false_positive = Nx.sum(false_positive)
-        false_negative = Nx.sum(false_negative)
+        true_positive = Nx.sum(true_positive, axes: [-1])
+        false_positive = Nx.sum(false_positive, axes: [-1])
+        false_negative = Nx.sum(false_negative, axes: [-1])
 
         {true_positive, false_positive, false_negative}
 
@@ -846,11 +953,9 @@ defmodule Scholar.Metrics.Classification do
   end
 
   defnp precision_recall_fscore_support_n(y_true, y_pred, beta, opts) do
-    check_shape(y_pred, y_true)
-    num_classes = check_num_classes(opts[:num_classes])
     average = opts[:average]
 
-    confusion_matrix = confusion_matrix(y_true, y_pred, num_classes: num_classes)
+    confusion_matrix = confusion_matrix_n(y_true, y_pred, Nx.u32(1), opts)
     {true_positive, false_positive, false_negative} = fbeta_score_v(confusion_matrix, average)
 
     precision = safe_division(true_positive, true_positive + false_positive)
@@ -872,7 +977,7 @@ defmodule Scholar.Metrics.Classification do
 
     case average do
       :none ->
-        support = (y_true == Nx.iota({num_classes, 1})) |> Nx.sum(axes: [1])
+        support = Nx.sum(confusion_matrix, axes: [-1])
 
         {precision, recall, per_class_fscore, support}
 
@@ -880,22 +985,21 @@ defmodule Scholar.Metrics.Classification do
         {precision, recall, per_class_fscore, Nx.Constants.nan()}
 
       :macro ->
-        {precision, recall, Nx.mean(per_class_fscore), Nx.Constants.nan()}
+        {precision, recall, Nx.mean(per_class_fscore, axes: [-1]), Nx.Constants.nan()}
 
       :weighted ->
-        support = (y_true == Nx.iota({num_classes, 1})) |> Nx.sum(axes: [1])
+        support = Nx.sum(confusion_matrix, axes: [-1])
 
         per_class_fscore =
-          (per_class_fscore * support)
-          |> safe_division(Nx.sum(support))
-          |> Nx.sum()
+          Nx.sum(per_class_fscore * support, axes: [-1])
+          |> safe_division(Nx.sum(support, axes: [-1]))
 
         {precision, recall, per_class_fscore, Nx.Constants.nan()}
     end
   end
 
   @doc """
-  Calculates F1 score given rank-1 tensors which represent
+  Calculates F1 score given tensors which represent
   the expected (`y_true`) and predicted (`y_pred`) classes.
 
   If all examples are true negatives, then the result is 0 to
@@ -1249,15 +1353,17 @@ defmodule Scholar.Metrics.Classification do
   deftransform brier_score_loss(y_true, y_prob, opts \\ []) do
     opts = NimbleOptions.validate!(opts, @brier_score_loss_schema)
     {pos_label, opts} = Keyword.pop!(opts, :pos_label)
-    brier_score_loss_n(y_true, y_prob, pos_label, opts)
+    {weights, opts} = Keyword.pop!(opts, :sample_weights)
+    weights = validate_sample_weights(weights, y_true, 1.0)
+    brier_score_loss_n(y_true, y_prob, weights, pos_label, opts)
   end
 
-  defnp brier_score_loss_n(y_true, y_prob, pos_label, opts) do
+  defnp brier_score_loss_n(y_true, y_prob, weights, pos_label, opts) do
+    assert_same_shape!(y_true, y_prob)
     y_prob = Nx.clip(y_prob, 0.0, 1.0)
-    size = Nx.axis_size(y_true, 0)
-    weights = validate_weights(opts[:sample_weights], size, type: to_float_type(y_true))
+    weights = Nx.broadcast(Nx.as_type(weights, to_float_type(y_true)), y_true)
     y_true = y_true == pos_label
-    Nx.weighted_mean((y_true - y_prob) ** 2, weights)
+    Nx.weighted_mean((y_true - y_prob) ** 2, weights, axes: opts[:axes])
   end
 
   @doc """
@@ -1286,21 +1392,25 @@ defmodule Scholar.Metrics.Classification do
       >
   """
   deftransform cohen_kappa_score(y1, y2, opts \\ []) do
-    cohen_kappa_score_n(y1, y2, NimbleOptions.validate!(opts, @cohen_kappa_schema))
+    opts = NimbleOptions.validate!(opts, @cohen_kappa_schema)
+    {weights, opts} = Keyword.pop(opts, :weights)
+    weights = validate_sample_weights(weights, y1, Nx.u32(1))
+    cohen_kappa_score_n(y1, y2, weights, opts)
   end
 
-  defnp cohen_kappa_score_n(y1, y2, opts) do
+  defnp cohen_kappa_score_n(y1, y2, weights, opts) do
     num_classes = opts[:num_classes]
-    cm = confusion_matrix(y1, y2, sample_weights: opts[:sample_weights], num_classes: num_classes)
-    sum0 = Nx.sum(cm, axes: [0])
-    sum1 = Nx.sum(cm, axes: [1])
-    expected = Nx.outer(sum0, sum1) / Nx.sum(sum0)
+    cm = confusion_matrix_n(y1, y2, weights, opts)
+    sum0 = Nx.sum(cm, axes: [-2])
+    sum1 = Nx.sum(cm, axes: [-1])
+
+    total = Nx.sum(sum0, axes: [-1]) |> Nx.new_axis(-1) |> Nx.new_axis(-1)
+    expected = Nx.new_axis(sum0, -1) * Nx.new_axis(sum1, -2) / total
 
     weights_matrix =
       case opts[:weighting_type] do
         nil ->
-          wm = Nx.broadcast(1, cm)
-          wm - Nx.eye(Nx.shape(wm))
+          1 - Nx.eye(num_classes)
 
         :linear ->
           wm = Nx.tile(Nx.iota({num_classes}), [num_classes, 1])
@@ -1311,7 +1421,9 @@ defmodule Scholar.Metrics.Classification do
           (wm - Nx.transpose(wm)) ** 2
       end
 
-    1 - Nx.sum(weights_matrix * cm) / Nx.sum(weights_matrix * expected)
+    1 -
+      Nx.sum(weights_matrix * cm, axes: [-2, -1]) /
+        Nx.sum(weights_matrix * expected, axes: [-2, -1])
   end
 
   @doc """
@@ -1322,10 +1434,14 @@ defmodule Scholar.Metrics.Classification do
   each class, from which the log loss is computed by averaging the negative log
   of the probability forecasted for the true class over a number of samples.
 
-  `y_true` should be a tensor of shape {num_samples} containing values
+  `y_true` should be a tensor of shape `{num_samples}` containing values
   between 0 and num_classes - 1 (inclusive).
-  `y_prob` should be a tensor of shape {num_samples, num_classes} containing
+  `y_prob` should be a tensor of shape `{num_samples, num_classes}` containing
   predicted probability distributions over classes for each sample.
+
+  More generally, `y_prob` must have the shape of `y_true` with an additional
+  trailing axis of size `num_classes`. The `:axes` option refers to the axes
+  of `y_true`.
 
   ## Options
 
@@ -1353,41 +1469,18 @@ defmodule Scholar.Metrics.Classification do
       >
   """
   deftransform log_loss(y_true, y_prob, opts \\ []) do
-    log_loss_n(
-      y_true,
-      y_prob,
-      NimbleOptions.validate!(opts, @log_loss_schema)
-    )
+    opts = NimbleOptions.validate!(opts, @log_loss_schema)
+    {weights, opts} = Keyword.pop!(opts, :sample_weights)
+    weights = validate_sample_weights(weights, y_true, 1.0)
+    log_loss_n(y_true, y_prob, weights, opts)
   end
 
-  defnp log_loss_n(y_true, y_prob, opts) do
-    assert_rank!(y_true, 1)
-    assert_rank!(y_prob, 2)
-
-    if Nx.axis_size(y_true, 0) != Nx.axis_size(y_prob, 0) do
-      raise ArgumentError, "y_true and y_prob must have the same size along axis 0"
-    end
-
-    num_samples = Nx.size(y_true)
+  defnp log_loss_n(y_true, y_prob, weights, opts) do
     num_classes = opts[:num_classes]
+    check_probabilities_shape(y_true, y_prob, num_classes)
+    weights = Nx.broadcast(Nx.as_type(weights, to_float_type(y_prob)), y_true)
 
-    if Nx.axis_size(y_prob, 1) != num_classes do
-      raise ArgumentError, "y_prob must have a size of num_classes along axis 1"
-    end
-
-    weights =
-      validate_weights(
-        opts[:sample_weights],
-        Nx.axis_size(y_true, 0),
-        type: to_float_type(y_prob)
-      )
-
-    y_one_hot =
-      y_true
-      |> Nx.new_axis(1)
-      |> Nx.broadcast({num_samples, num_classes})
-      |> Nx.equal(Nx.iota({num_samples, num_classes}, axis: 1))
-
+    y_one_hot = Nx.new_axis(y_true, -1) == Nx.iota({num_classes})
     y_prob = Nx.clip(y_prob, 0, 1)
 
     sample_loss =
@@ -1397,10 +1490,29 @@ defmodule Scholar.Metrics.Classification do
       |> Nx.negate()
 
     if opts[:normalize] do
-      Nx.weighted_mean(sample_loss, weights)
+      Nx.weighted_mean(sample_loss, weights, axes: opts[:axes])
     else
       Nx.multiply(sample_loss, weights)
-      |> Nx.sum()
+      |> Nx.sum(axes: opts[:axes])
+    end
+  end
+
+  deftransformp check_probabilities_shape(y_true, y_prob, num_classes) do
+    true_shape = Nx.shape(y_true)
+    prob_shape = Nx.shape(y_prob)
+    rank = tuple_size(true_shape)
+
+    if tuple_size(prob_shape) != rank + 1 or
+         Tuple.delete_at(prob_shape, rank) != true_shape do
+      raise ArgumentError,
+            "expected y_prob to have the shape of y_true plus a trailing class axis, " <>
+              "got y_true with shape #{inspect(true_shape)} and y_prob with shape #{inspect(prob_shape)}"
+    end
+
+    if elem(prob_shape, rank) != num_classes do
+      raise ArgumentError,
+            "num_classes must be equal to the last axis size of y_prob, " <>
+              "got #{num_classes} != #{elem(prob_shape, rank)}"
     end
   end
 
@@ -1411,6 +1523,11 @@ defmodule Scholar.Metrics.Classification do
   among the top k labels predicted (ranked by predicted scores).
 
   For binary task assumed that y_score have values from 0 to 1.
+
+  For multi-class tasks, `y_score` must have the shape of `y_true` with an
+  additional trailing axis of size `num_classes`. For binary tasks, `y_score`
+  must have the same shape as `y_true`. The `:axes` option refers to the
+  axes of `y_true`.
 
   ## Options
 
@@ -1461,7 +1578,7 @@ defmodule Scholar.Metrics.Classification do
 
         2 ->
           if k == 1 do
-            rank_1d(Nx.rank(y_score))
+            assert_same_shape!(y_true, y_score)
             threshold = 0.5
             y_pred = y_score > threshold
             y_pred == y_true
@@ -1470,30 +1587,15 @@ defmodule Scholar.Metrics.Classification do
           end
 
         _ ->
-          check_num_classes(num_classes, Nx.axis_size(y_score, 1))
-          sorted_pred = Nx.argsort(y_score, axis: 1, direction: :desc)
-
-          Nx.any(Nx.new_axis(y_true, 0) == Nx.transpose(sorted_pred[[.., 0..(k - 1)//1]]),
-            axes: [0]
-          )
+          check_probabilities_shape(y_true, y_score, num_classes)
+          sorted_pred = Nx.argsort(y_score, axis: -1, direction: :desc)
+          top_k = Nx.slice_along_axis(sorted_pred, 0, k, axis: -1)
+          Nx.any(Nx.new_axis(y_true, -1) == top_k, axes: [-1])
       end
 
     case opts[:normalize] do
-      true -> Nx.mean(hits)
-      false -> Nx.sum(hits)
-    end
-  end
-
-  deftransformp check_num_classes(num_classes, axis_size) do
-    if num_classes != axis_size do
-      raise ArgumentError,
-            "num_classes must be equal to the second axis size, got #{num_classes} != #{axis_size}"
-    end
-  end
-
-  deftransformp rank_1d(rank) do
-    if rank != 1 do
-      raise ArgumentError, "For binary task rank of y_score must be 1, got #{rank}"
+      true -> Nx.mean(hits, axes: opts[:axes])
+      false -> Nx.sum(hits, axes: opts[:axes])
     end
   end
 
@@ -1518,12 +1620,41 @@ defmodule Scholar.Metrics.Classification do
 
   It returns a value between -1 and 1 where 1 represents a perfect prediction, 0 represents no better
   than random prediction, and -1 indicates total disagreement between prediction and observation.
+
+  ## Options
+
+  #{NimbleOptions.docs(@axes_schema)}
+
+  ## Examples
+
+      iex> y_true = Nx.tensor([1, 0, 1, 0, 1])
+      iex> y_pred = Nx.tensor([1, 0, 1, 1, 1])
+      iex> Scholar.Metrics.Classification.mcc(y_true, y_pred)
+      #Nx.Tensor<
+        f32
+        0.6123724
+      >
+
+      iex> y_true = Nx.tensor([[1, 0, 1, 0], [1, 1, 0, 0]])
+      iex> y_pred = Nx.tensor([[1, 0, 1, 0], [0, 0, 1, 1]])
+      iex> Scholar.Metrics.Classification.mcc(y_true, y_pred, axes: [1])
+      #Nx.Tensor<
+        f32[2]
+        [1.0, -1.0]
+      >
   """
-  defn mcc(y_true, y_pred) do
-    true_positives = binary_true_positives(y_true, y_pred, nil)
-    true_negatives = binary_true_negatives(y_true, y_pred, nil)
-    false_positives = binary_false_positives(y_true, y_pred, nil)
-    false_negatives = binary_false_negatives(y_true, y_pred, nil)
+  deftransform mcc(y_true, y_pred, opts \\ []) do
+    mcc_n(y_true, y_pred, NimbleOptions.validate!(opts, @axes_schema))
+  end
+
+  defnp mcc_n(y_true, y_pred, opts) do
+    assert_same_shape!(y_true, y_pred)
+    axes = opts[:axes]
+    # Convert to float before multiplying to avoid unsigned underflow and overflow
+    true_positives = Nx.as_type(binary_true_positives(y_true, y_pred, axes), :f32)
+    true_negatives = Nx.as_type(binary_true_negatives(y_true, y_pred, axes), :f32)
+    false_positives = Nx.as_type(binary_false_positives(y_true, y_pred, axes), :f32)
+    false_negatives = Nx.as_type(binary_false_negatives(y_true, y_pred, axes), :f32)
 
     mcc_numerator = true_positives * true_negatives - false_positives * false_negatives
 
@@ -1535,20 +1666,11 @@ defmodule Scholar.Metrics.Classification do
           (true_negatives + false_negatives)
       )
 
-    zero_tensor = Nx.tensor([0.0], type: :f32)
-
-    if Nx.all(
-         true_positives == zero_tensor and
-           true_negatives == zero_tensor
-       ) do
-      Nx.tensor([-1.0], type: :f32)
-    else
-      Nx.select(
-        mcc_denominator == zero_tensor,
-        zero_tensor,
-        mcc_numerator / mcc_denominator
-      )
-    end
+    Nx.select(
+      true_positives == 0 and true_negatives == 0,
+      -1.0,
+      safe_division(mcc_numerator, mcc_denominator)
+    )
   end
 
   @doc """
