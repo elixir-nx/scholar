@@ -21,7 +21,8 @@ defmodule Scholar.Cluster.OPTICS do
              :core_distances,
              :ordering,
              :predecessor
-           ]}
+           ],
+           keep: [:algorithm_opts]}
   defstruct [
     :labels,
     :min_samples,
@@ -31,7 +32,8 @@ defmodule Scholar.Cluster.OPTICS do
     :reachability,
     :core_distances,
     :ordering,
-    :predecessor
+    :predecessor,
+    :algorithm_opts
   ]
 
   opts = [
@@ -177,8 +179,6 @@ defmodule Scholar.Cluster.OPTICS do
             """
     end
 
-    algorithm_opts = Keyword.put(algorithm_opts, :num_neighbors, 1)
-
     algorithm_module =
       case opts[:algorithm] do
         :brute ->
@@ -194,7 +194,7 @@ defmodule Scholar.Cluster.OPTICS do
           module
       end
 
-    model = algorithm_module.fit(x, algorithm_opts)
+    model = algorithm_module.fit(x, Keyword.put(algorithm_opts, :num_neighbors, 1))
 
     max_eps =
       case opts[:max_eps] do
@@ -226,7 +226,8 @@ defmodule Scholar.Cluster.OPTICS do
       reachability: Nx.broadcast(Nx.Constants.infinity(Nx.type(x)), {n_samples}),
       core_distances: Nx.broadcast(Nx.Constants.infinity(Nx.type(x)), {n_samples}),
       ordering: Nx.broadcast(0, {n_samples}),
-      predecessor: Nx.broadcast(-1, {n_samples})
+      predecessor: Nx.broadcast(-1, {n_samples}),
+      algorithm_opts: algorithm_opts
     }
   end
 
@@ -305,9 +306,8 @@ defmodule Scholar.Cluster.OPTICS do
         neighbors
       )
 
-    dists = Nx.flatten(Scholar.Metrics.Distance.pairwise_minkowski(p, x))
     core_distance = Nx.take(core_distances, point_index)
-    rdists = Nx.max(dists, core_distance)
+    rdists = Nx.max(distances, core_distance)
     improved = rdists < reachability
     improved = Nx.select(improved, filtered_neighbors, -1)
 
@@ -330,8 +330,16 @@ defmodule Scholar.Cluster.OPTICS do
     {reachability, predecessor}
   end
 
-  deftransformp run_knn(x, p, %__MODULE__{algorithm: algorithm_module, min_samples: k} = _module) do
-    nbrs = algorithm_module.__struct__.fit(x, num_neighbors: k)
+  deftransformp run_knn(
+                  x,
+                  p,
+                  %__MODULE__{
+                    algorithm: algorithm_module,
+                    algorithm_opts: algorithm_opts,
+                    min_samples: k
+                  } = _module
+                ) do
+    nbrs = algorithm_module.__struct__.fit(x, Keyword.put(algorithm_opts, :num_neighbors, k))
     algorithm_module.__struct__.predict(nbrs, p)
   end
 
@@ -347,7 +355,7 @@ defmodule Scholar.Cluster.OPTICS do
     far_reach = Nx.take(far_reach, ordering)
     near_core = Nx.take(near_core, ordering)
     far_and_near = far_reach * near_core
-    labels = Nx.as_type(Nx.cumulative_sum(far_and_near), :s8) - 1
+    labels = Nx.cumulative_sum(Nx.as_type(far_and_near, :s32)) - 1
     labels = Nx.take(labels, Nx.argsort(ordering))
     Nx.select(far_and_not_near, -1, labels)
   end
