@@ -108,12 +108,12 @@ defmodule Scholar.Linear.SVM do
       %Scholar.Linear.SVM{
         coefficients: Nx.tensor(
           [
-            [1.6899993419647217, 1.4599995613098145, 1.322001338005066],
-            [1.4799995422363281, 1.9599990844726562, 2.0080013275146484]
+            [8.049983978271484, -2.6200003623962402, -5.742983341217041],
+            [-7.979983806610107, 2.5999999046325684, 5.877981185913086]
           ]
         ),
         bias: Nx.tensor(
-          [0.23000003397464752, 0.4799998104572296]
+          [-0.829999566078186, 0.4999997913837433]
         )
       }
   """
@@ -245,7 +245,8 @@ defmodule Scholar.Linear.SVM do
   defn hinge_loss(y_pred, ys, opts \\ []) do
     c = opts[:c]
     margin = opts[:margin]
-    c * Nx.sum(Nx.max(0, margin - y_pred) * ys, axes: [-1])
+    signs = Nx.select(ys, 1, -1)
+    c * Nx.sum(Nx.max(0, margin - y_pred * signs), axes: [-1])
   end
 
   @doc """
