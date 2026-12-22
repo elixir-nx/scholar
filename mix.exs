@@ -146,7 +146,8 @@ defmodule Scholar.MixProject do
           Scholar.Preprocessing.StandardScaler
         ],
         "Feature selection": [
-          Scholar.FeatureSelection
+          Scholar.FeatureSelection,
+          Scholar.FeatureSelection.SelectKBest
         ],
         Metrics: [
           Scholar.Metrics.Classification,
