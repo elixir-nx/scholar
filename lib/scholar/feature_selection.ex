@@ -31,6 +31,7 @@ defmodule Scholar.FeatureSelection do
   `x` must contain non-negative values, such as counts or frequencies.
   Negative values are not checked and give meaningless scores.
   `y` must contain integers between 0 and `num_classes` - 1 (inclusive).
+  Classes without samples in `y` are ignored.
 
   ## Options
 
