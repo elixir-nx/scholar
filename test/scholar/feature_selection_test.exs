@@ -168,5 +168,52 @@ defmodule Scholar.FeatureSelectionTest do
         FeatureSelection.f_classif(x, y)
       end
     end
+
+    test "constant features get an infinite or NaN score" do
+      x = Nx.tensor([[1, 7, 2], [1, 7, 3], [5, 7, 1], [5, 7, 4]])
+      y = Nx.tensor([0, 0, 1, 1])
+
+      scores = FeatureSelection.f_classif(x, y, num_classes: 2)
+
+      assert Nx.is_infinity(scores) == Nx.tensor([1, 0, 0], type: :u8)
+      assert Nx.is_nan(scores) == Nx.tensor([0, 1, 0], type: :u8)
+      assert_all_close(scores[2], Nx.tensor(0.0))
+    end
+
+    test "classes without samples do not affect the scores" do
+      x = Nx.tensor([[1, 0, 3], [2, 1, 0], [0, 4, 1], [3, 0, 2], [1, 5, 0], [0, 2, 6]])
+      y = Nx.tensor([0, 0, 1, 1, 3, 3])
+
+      assert_all_close(
+        FeatureSelection.f_classif(x, y, num_classes: 4),
+        Nx.tensor([0.36363636, 1.03846154, 0.19565217])
+      )
+    end
+
+    test "raises when x is not a matrix" do
+      assert_raise ArgumentError,
+                   "expected x to have shape {num_samples, num_features}, got tensor with shape: {4}",
+                   fn ->
+                     FeatureSelection.f_classif(Nx.tensor([1, 2, 3, 4]), Nx.tensor([0, 0, 1, 1]),
+                       num_classes: 2
+                     )
+                   end
+    end
+
+    test "raises when y is not a vector" do
+      x = Nx.tensor([[1, 2], [3, 4]])
+
+      assert_raise ArgumentError,
+                   "expected y to have shape {num_samples}, got tensor with shape: {2, 1}",
+                   fn -> FeatureSelection.f_classif(x, Nx.tensor([[0], [1]]), num_classes: 2) end
+    end
+
+    test "raises when x and y have different number of samples" do
+      x = Nx.tensor([[1, 2], [3, 4]])
+
+      assert_raise ArgumentError,
+                   "expected x and y to have the same number of samples, got 2 and 3",
+                   fn -> FeatureSelection.f_classif(x, Nx.tensor([0, 1, 1]), num_classes: 2) end
+    end
   end
 end

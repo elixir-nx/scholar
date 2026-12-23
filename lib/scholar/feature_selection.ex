@@ -62,21 +62,7 @@ defmodule Scholar.FeatureSelection do
       >
   """
   deftransform chi2(x, y, opts \\ []) do
-    if Nx.rank(x) != 2 do
-      raise ArgumentError,
-            "expected x to have shape {num_samples, num_features}, got tensor with shape: #{inspect(Nx.shape(x))}"
-    end
-
-    if Nx.rank(y) != 1 do
-      raise ArgumentError,
-            "expected y to have shape {num_samples}, got tensor with shape: #{inspect(Nx.shape(y))}"
-    end
-
-    if Nx.axis_size(x, 0) != Nx.axis_size(y, 0) do
-      raise ArgumentError,
-            "expected x and y to have the same number of samples, got #{Nx.axis_size(x, 0)} and #{Nx.axis_size(y, 0)}"
-    end
-
+    validate_input!(x, y)
     chi2_n(x, y, NimbleOptions.validate!(opts, @chi2_schema))
   end
 
@@ -108,6 +94,7 @@ defmodule Scholar.FeatureSelection do
   score separate the classes better.
 
   `y` must contain integers between 0 and `num_classes` - 1 (inclusive).
+  Classes without samples in `y` are ignored.
 
   ## Options
 
@@ -128,6 +115,7 @@ defmodule Scholar.FeatureSelection do
       >
   """
   deftransform f_classif(x, y, opts \\ []) do
+    validate_input!(x, y)
     f_classif_n(x, y, NimbleOptions.validate!(opts, @f_classif_schema))
   end
 
@@ -139,7 +127,8 @@ defmodule Scholar.FeatureSelection do
 
     class_counts = Nx.sum(y_one_hot, axes: [0])
     class_sums = Nx.dot(y_one_hot, [0], x, [0])
-    class_means = class_sums / Nx.new_axis(class_counts, 1)
+    # classes absent from y would give 0 / 0
+    class_means = class_sums / Nx.new_axis(Nx.max(class_counts, 1), 1)
 
     mean = Nx.mean(x, axes: [0])
     between = Nx.sum(Nx.new_axis(class_counts, 1) * (class_means - mean) ** 2, axes: [0])
@@ -149,5 +138,22 @@ defmodule Scholar.FeatureSelection do
     num_samples = Nx.axis_size(x, 0)
 
     between / (num_classes - 1) / (within / (num_samples - num_classes))
+  end
+
+  defp validate_input!(x, y) do
+    if Nx.rank(x) != 2 do
+      raise ArgumentError,
+            "expected x to have shape {num_samples, num_features}, got tensor with shape: #{inspect(Nx.shape(x))}"
+    end
+
+    if Nx.rank(y) != 1 do
+      raise ArgumentError,
+            "expected y to have shape {num_samples}, got tensor with shape: #{inspect(Nx.shape(y))}"
+    end
+
+    if Nx.axis_size(x, 0) != Nx.axis_size(y, 0) do
+      raise ArgumentError,
+            "expected x and y to have the same number of samples, got #{Nx.axis_size(x, 0)} and #{Nx.axis_size(y, 0)}"
+    end
   end
 end
