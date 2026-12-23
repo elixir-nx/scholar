@@ -78,4 +78,80 @@ defmodule Scholar.FeatureSelection.SelectKBestTest do
                    end
     end
   end
+
+  describe "transform" do
+    test "keeps the selected features of new data" do
+      x =
+        Nx.tensor([
+          [1, 0, 3, 2],
+          [2, 1, 0, 0],
+          [0, 4, 1, 3],
+          [3, 0, 2, 1],
+          [1, 5, 0, 0],
+          [0, 2, 6, 2]
+        ])
+
+      y = Nx.tensor([0, 0, 1, 1, 2, 2])
+      model = SelectKBest.fit(x, y, &FeatureSelection.chi2(&1, &2, num_classes: 3), k: 2)
+
+      assert SelectKBest.transform(model, Nx.tensor([[9, 8, 7, 6], [5, 4, 3, 2]])) ==
+               Nx.tensor([[8, 7], [4, 3]])
+    end
+
+    test "works with jit_apply" do
+      x =
+        Nx.tensor([
+          [1, 0, 3, 2],
+          [2, 1, 0, 0],
+          [0, 4, 1, 3],
+          [3, 0, 2, 1],
+          [1, 5, 0, 0],
+          [0, 2, 6, 2]
+        ])
+
+      y = Nx.tensor([0, 0, 1, 1, 2, 2])
+      model = SelectKBest.fit(x, y, &FeatureSelection.chi2(&1, &2, num_classes: 3), k: 2)
+
+      assert Nx.Defn.jit_apply(&SelectKBest.transform/2, [model, x]) ==
+               Nx.tensor([[0, 3], [1, 0], [4, 1], [0, 2], [5, 0], [2, 6]])
+    end
+  end
+
+  describe "fit_transform" do
+    test "matches fit followed by transform" do
+      x =
+        Nx.tensor([
+          [1, 0, 3, 2],
+          [2, 1, 0, 0],
+          [0, 4, 1, 3],
+          [3, 0, 2, 1],
+          [1, 5, 0, 0],
+          [0, 2, 6, 2]
+        ])
+
+      y = Nx.tensor([0, 0, 1, 1, 2, 2])
+      score_function = &FeatureSelection.chi2(&1, &2, num_classes: 3)
+
+      assert SelectKBest.fit_transform(x, y, score_function, k: 2) ==
+               Nx.tensor([[0, 3], [1, 0], [4, 1], [0, 2], [5, 0], [2, 6]])
+    end
+
+    test "works with jit_apply" do
+      x =
+        Nx.tensor([
+          [1, 0, 3, 2],
+          [2, 1, 0, 0],
+          [0, 4, 1, 3],
+          [3, 0, 2, 1],
+          [1, 5, 0, 0],
+          [0, 2, 6, 2]
+        ])
+
+      y = Nx.tensor([0, 0, 1, 1, 2, 2])
+      score_function = &FeatureSelection.chi2(&1, &2, num_classes: 3)
+
+      assert Nx.Defn.jit_apply(&SelectKBest.fit_transform/4, [x, y, score_function, [k: 2]]) ==
+               Nx.tensor([[0, 3], [1, 0], [4, 1], [0, 2], [5, 0], [2, 6]])
+    end
+  end
 end

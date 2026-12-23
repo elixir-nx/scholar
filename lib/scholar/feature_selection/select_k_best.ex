@@ -80,4 +80,59 @@ defmodule Scholar.FeatureSelection.SelectKBest do
 
     %__MODULE__{scores: scores, indices: indices}
   end
+
+  @doc """
+  Keeps only the features of `x` selected by a fitted model.
+
+  ## Examples
+
+      iex> x = Nx.tensor([[5, 2, 0], [3, 2, 0], [4, 2, 1], [2, 2, 0], [1, 2, 3], [1, 2, 2], [1, 2, 4], [1, 2, 1], [1, 2, 2], [1, 2, 3]])
+      iex> y = Nx.tensor([0, 0, 0, 0, 1, 1, 1, 1, 1, 1])
+      iex> score_function = &Scholar.FeatureSelection.chi2(&1, &2, num_classes: 2)
+      iex> model = Scholar.FeatureSelection.SelectKBest.fit(x, y, score_function, k: 2)
+      iex> Scholar.FeatureSelection.SelectKBest.transform(model, Nx.tensor([[7, 1, 0], [0, 3, 5]]))
+      #Nx.Tensor<
+        s32[2][2]
+        [
+          [7, 0],
+          [0, 5]
+        ]
+      >
+  """
+  defn transform(%__MODULE__{indices: indices}, x) do
+    Nx.take(x, indices, axis: 1)
+  end
+
+  @doc """
+  Selects the `k` best features of `x` and returns only those features.
+
+  See `fit/4` for the options.
+
+  ## Examples
+
+      iex> x = Nx.tensor([[5, 2, 0], [3, 2, 0], [4, 2, 1], [2, 2, 0], [1, 2, 3], [1, 2, 2], [1, 2, 4], [1, 2, 1], [1, 2, 2], [1, 2, 3]])
+      iex> y = Nx.tensor([0, 0, 0, 0, 1, 1, 1, 1, 1, 1])
+      iex> score_function = &Scholar.FeatureSelection.chi2(&1, &2, num_classes: 2)
+      iex> Scholar.FeatureSelection.SelectKBest.fit_transform(x, y, score_function, k: 1)
+      #Nx.Tensor<
+        s32[10][1]
+        [
+          [0],
+          [0],
+          [1],
+          [0],
+          [3],
+          [2],
+          [4],
+          [1],
+          [2],
+          [3]
+        ]
+      >
+  """
+  defn fit_transform(x, y, score_function, opts \\ []) do
+    x
+    |> fit(y, score_function, opts)
+    |> transform(x)
+  end
 end
