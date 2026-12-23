@@ -30,6 +30,16 @@ defmodule Scholar.FeatureSelection do
 
   @f_classif_schema NimbleOptions.new!(f_classif_schema)
 
+  f_regression_schema = [
+    center: [
+      type: :boolean,
+      default: true,
+      doc: "Whether to center `x` and `y` before computing the correlation."
+    ]
+  ]
+
+  @f_regression_schema NimbleOptions.new!(f_regression_schema)
+
   @doc """
   Computes the chi-squared statistic between each feature and the target.
 
@@ -138,6 +148,56 @@ defmodule Scholar.FeatureSelection do
     num_samples = Nx.axis_size(x, 0)
 
     between / (num_classes - 1) / (within / (num_samples - num_classes))
+  end
+
+  @doc """
+  Computes the F-value of a univariate linear regression between each
+  feature and the target.
+
+  The F-value is computed from the correlation `r` between the feature
+  and `y` as `r ** 2 / (1 - r ** 2) * degrees_of_freedom`, where the
+  degrees of freedom are the number of samples minus 2, or minus 1 when
+  `:center` is `false`. Features with a higher score are more linearly
+  related to the target.
+
+  ## Options
+
+  #{NimbleOptions.docs(@f_regression_schema)}
+
+  ## Return Values
+
+  Returns a tensor of shape `{num_features}` with the score of each feature.
+
+  ## Examples
+
+      iex> x = Nx.tensor([[1, 3], [2, 4], [2, 1], [3, 2], [4, 5]])
+      iex> y = Nx.tensor([1, 3, 2, 4, 5])
+      iex> Scholar.FeatureSelection.f_regression(x, y)
+      #Nx.Tensor<
+        f32[2]
+        [49.0, 1.0]
+      >
+  """
+  deftransform f_regression(x, y, opts \\ []) do
+    f_regression_n(x, y, NimbleOptions.validate!(opts, @f_regression_schema))
+  end
+
+  defnp f_regression_n(x, y, opts) do
+    x = to_float(x)
+    y = to_float(y)
+
+    {x, y, degrees_of_freedom} =
+      if opts[:center] do
+        {x - Nx.mean(x, axes: [0]), y - Nx.mean(y), Nx.axis_size(x, 0) - 2}
+      else
+        {x, y, Nx.axis_size(x, 0) - 1}
+      end
+
+    xy = Nx.dot(y, x)
+    xx = Nx.sum(x ** 2, axes: [0])
+    yy = Nx.sum(y ** 2)
+
+    degrees_of_freedom * xy ** 2 / (xx * yy - xy ** 2)
   end
 
   defp validate_input!(x, y) do

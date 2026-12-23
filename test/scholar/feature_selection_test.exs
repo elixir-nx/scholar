@@ -216,4 +216,58 @@ defmodule Scholar.FeatureSelectionTest do
                    fn -> FeatureSelection.f_classif(x, Nx.tensor([0, 1, 1]), num_classes: 2) end
     end
   end
+
+  describe "f_regression" do
+    test "matches scikit-learn" do
+      x = Nx.tensor([[1, 0, 3], [2, 1, 0], [0, 4, 1], [3, 0, 2], [1, 5, 0], [0, 2, 6]])
+      y = Nx.tensor([1.5, 2.0, 0.5, 3.5, 1.0, 0.0])
+
+      scores = FeatureSelection.f_regression(x, y)
+
+      assert_all_close(scores, Nx.tensor([80.27777778, 2.4246251, 0.57007126]))
+    end
+
+    test "f64 input keeps f64 precision" do
+      x =
+        Nx.tensor([[1, 0, 3], [2, 1, 0], [0, 4, 1], [3, 0, 2], [1, 5, 0], [0, 2, 6]], type: :f64)
+
+      y = Nx.tensor([1.5, 2.0, 0.5, 3.5, 1.0, 0.0], type: :f64)
+
+      scores = FeatureSelection.f_regression(x, y)
+
+      assert_all_close(
+        scores,
+        Nx.tensor([80.27777777777763, 2.42462509865825, 0.5700712589073641], type: :f64),
+        atol: 1.0e-12,
+        rtol: 1.0e-12
+      )
+    end
+
+    test "without centering matches scikit-learn" do
+      x = Nx.tensor([[1, 0, 3], [2, 1, 0], [0, 4, 1], [3, 0, 2], [1, 5, 0], [0, 2, 6]])
+      y = Nx.tensor([1.5, 2.0, 0.5, 3.5, 1.0, 0.0])
+
+      scores = FeatureSelection.f_regression(x, y, center: false)
+
+      assert_all_close(scores, Nx.tensor([199.31034483, 0.48942598, 0.85358625]))
+    end
+
+    test "accepts negative values" do
+      x = Nx.tensor([[-1.5, 2.0], [0.5, -3.0], [-2.0, 1.0], [3.0, 0.5], [2.5, -1.0]])
+      y = Nx.tensor([-2.0, 1.0, -3.0, 4.0, 2.5])
+
+      scores = FeatureSelection.f_regression(x, y)
+
+      assert_all_close(scores, Nx.tensor([138.14754098, 0.73825209]))
+    end
+
+    test "works with jit_apply" do
+      x = Nx.tensor([[1, 3], [2, 4], [2, 1], [3, 2], [4, 5]])
+      y = Nx.tensor([1, 3, 2, 4, 5])
+
+      scores = Nx.Defn.jit_apply(&FeatureSelection.f_regression/3, [x, y, []])
+
+      assert_all_close(scores, Nx.tensor([49.0, 1.0]))
+    end
+  end
 end
