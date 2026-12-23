@@ -53,6 +53,11 @@ defmodule Scholar.FeatureSelection.SelectKBest do
       >
   """
   deftransform fit(x, y, score_function, opts \\ []) do
+    if Nx.rank(x) != 2 do
+      raise ArgumentError,
+            "expected x to have shape {num_samples, num_features}, got tensor with shape: #{inspect(Nx.shape(x))}"
+    end
+
     opts = NimbleOptions.validate!(opts, @opts_schema)
     num_features = Nx.axis_size(x, 1)
 

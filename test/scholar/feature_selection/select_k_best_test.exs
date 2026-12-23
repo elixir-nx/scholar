@@ -67,6 +67,19 @@ defmodule Scholar.FeatureSelection.SelectKBestTest do
       assert model.indices == Nx.tensor([1, 2])
     end
 
+    test "raises when x is not a matrix" do
+      assert_raise ArgumentError,
+                   "expected x to have shape {num_samples, num_features}, got tensor with shape: {2}",
+                   fn ->
+                     SelectKBest.fit(
+                       Nx.tensor([1, 2]),
+                       Nx.tensor([0, 1]),
+                       &FeatureSelection.chi2(&1, &2, num_classes: 2),
+                       k: 1
+                     )
+                   end
+    end
+
     test "raises when k is greater than the number of features" do
       x = Nx.tensor([[1, 2], [3, 4]])
       y = Nx.tensor([0, 1])

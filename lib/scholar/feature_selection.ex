@@ -29,6 +29,7 @@ defmodule Scholar.FeatureSelection do
   Features with a higher score depend more on the class.
 
   `x` must contain non-negative values, such as counts or frequencies.
+  Negative values are not checked and give meaningless scores.
   `y` must contain integers between 0 and `num_classes` - 1 (inclusive).
 
   ## Options
@@ -50,6 +51,21 @@ defmodule Scholar.FeatureSelection do
       >
   """
   deftransform chi2(x, y, opts \\ []) do
+    if Nx.rank(x) != 2 do
+      raise ArgumentError,
+            "expected x to have shape {num_samples, num_features}, got tensor with shape: #{inspect(Nx.shape(x))}"
+    end
+
+    if Nx.rank(y) != 1 do
+      raise ArgumentError,
+            "expected y to have shape {num_samples}, got tensor with shape: #{inspect(Nx.shape(y))}"
+    end
+
+    if Nx.axis_size(x, 0) != Nx.axis_size(y, 0) do
+      raise ArgumentError,
+            "expected x and y to have the same number of samples, got #{Nx.axis_size(x, 0)} and #{Nx.axis_size(y, 0)}"
+    end
+
     chi2_n(x, y, NimbleOptions.validate!(opts, @chi2_schema))
   end
 
@@ -65,6 +81,11 @@ defmodule Scholar.FeatureSelection do
     class_fraction = Nx.mean(y_one_hot, axes: [0])
     expected = Nx.outer(class_fraction, total)
 
-    Nx.sum((observed - expected) ** 2 / expected, axes: [0])
+    terms = (observed - expected) ** 2 / expected
+    # classes absent from y would give 0 / 0
+    empty_class = Nx.broadcast(Nx.new_axis(class_fraction, 1) == 0, terms)
+    terms = Nx.select(empty_class, 0, terms)
+
+    Nx.sum(terms, axes: [0])
   end
 end

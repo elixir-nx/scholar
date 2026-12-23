@@ -59,5 +59,60 @@ defmodule Scholar.FeatureSelectionTest do
         FeatureSelection.chi2(x, y)
       end
     end
+
+    test "all-zero feature gets a NaN score" do
+      x = Nx.tensor([[1, 0, 3], [2, 0, 0], [0, 0, 1], [3, 0, 2]])
+      y = Nx.tensor([0, 0, 1, 1])
+
+      scores = FeatureSelection.chi2(x, y, num_classes: 2)
+
+      assert Nx.is_nan(scores) == Nx.tensor([0, 1, 0], type: :u8)
+      assert_all_close(Nx.take(scores, Nx.tensor([0, 2])), Nx.tensor([0.0, 0.0]))
+    end
+
+    test "classes without samples do not affect the scores" do
+      x =
+        Nx.tensor([
+          [1, 0, 3, 2],
+          [2, 1, 0, 0],
+          [0, 4, 1, 3],
+          [3, 0, 2, 1],
+          [1, 5, 0, 0],
+          [0, 2, 6, 2]
+        ])
+
+      y = Nx.tensor([0, 0, 1, 1, 3, 3])
+
+      assert_all_close(
+        FeatureSelection.chi2(x, y, num_classes: 4),
+        Nx.tensor([1.14285714, 4.5, 1.5, 1.0])
+      )
+    end
+
+    test "raises when x is not a matrix" do
+      assert_raise ArgumentError,
+                   "expected x to have shape {num_samples, num_features}, got tensor with shape: {4}",
+                   fn ->
+                     FeatureSelection.chi2(Nx.tensor([1, 2, 3, 4]), Nx.tensor([0, 0, 1, 1]),
+                       num_classes: 2
+                     )
+                   end
+    end
+
+    test "raises when y is not a vector" do
+      x = Nx.tensor([[1, 2], [3, 4]])
+
+      assert_raise ArgumentError,
+                   "expected y to have shape {num_samples}, got tensor with shape: {2, 1}",
+                   fn -> FeatureSelection.chi2(x, Nx.tensor([[0], [1]]), num_classes: 2) end
+    end
+
+    test "raises when x and y have different number of samples" do
+      x = Nx.tensor([[1, 2], [3, 4]])
+
+      assert_raise ArgumentError,
+                   "expected x and y to have the same number of samples, got 2 and 3",
+                   fn -> FeatureSelection.chi2(x, Nx.tensor([0, 1, 1]), num_classes: 2) end
+    end
   end
 end
