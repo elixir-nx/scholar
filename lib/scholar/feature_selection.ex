@@ -35,6 +35,16 @@ defmodule Scholar.FeatureSelection do
       type: :boolean,
       default: true,
       doc: "Whether to center `x` and `y` before computing the correlation."
+    ],
+    force_finite: [
+      type: :boolean,
+      default: true,
+      doc: """
+      Whether to replace the scores of constant features, or of all features
+      when `y` is constant, by 0, and the scores of perfectly correlated
+      features by the maximum finite value. Otherwise they are NaN and
+      infinity, respectively.
+      """
     ]
   ]
 
@@ -179,6 +189,7 @@ defmodule Scholar.FeatureSelection do
       >
   """
   deftransform f_regression(x, y, opts \\ []) do
+    validate_input!(x, y)
     f_regression_n(x, y, NimbleOptions.validate!(opts, @f_regression_schema))
   end
 
@@ -197,7 +208,16 @@ defmodule Scholar.FeatureSelection do
     xx = Nx.sum(x ** 2, axes: [0])
     yy = Nx.sum(y ** 2)
 
-    degrees_of_freedom * xy ** 2 / (xx * yy - xy ** 2)
+    # rounding can make it negative when x and y are perfectly correlated
+    residual = Nx.max(xx * yy - xy ** 2, 0)
+    scores = degrees_of_freedom * xy ** 2 / residual
+
+    if opts[:force_finite] do
+      scores = Nx.select(Nx.is_nan(scores), 0, scores)
+      Nx.select(Nx.is_infinity(scores), Nx.Constants.max_finite(Nx.type(scores)), scores)
+    else
+      scores
+    end
   end
 
   defp validate_input!(x, y) do
