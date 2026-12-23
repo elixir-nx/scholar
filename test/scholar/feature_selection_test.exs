@@ -115,4 +115,58 @@ defmodule Scholar.FeatureSelectionTest do
                    fn -> FeatureSelection.chi2(x, Nx.tensor([0, 1, 1]), num_classes: 2) end
     end
   end
+
+  describe "f_classif" do
+    test "matches scikit-learn with multiple classes" do
+      x = Nx.tensor([[1, 0, 3], [2, 1, 0], [0, 4, 1], [3, 0, 2], [1, 5, 0], [0, 2, 6]])
+      y = Nx.tensor([0, 0, 1, 1, 2, 2])
+
+      scores = FeatureSelection.f_classif(x, y, num_classes: 3)
+
+      assert_all_close(scores, Nx.tensor([0.36363636, 1.03846154, 0.19565217]))
+    end
+
+    test "f64 input keeps f64 precision" do
+      x =
+        Nx.tensor([[1, 0, 3], [2, 1, 0], [0, 4, 1], [3, 0, 2], [1, 5, 0], [0, 2, 6]], type: :f64)
+
+      y = Nx.tensor([0, 0, 1, 1, 2, 2])
+
+      scores = FeatureSelection.f_classif(x, y, num_classes: 3)
+
+      assert_all_close(
+        scores,
+        Nx.tensor([0.3636363636363638, 1.0384615384615385, 0.19565217391304346], type: :f64),
+        atol: 1.0e-12,
+        rtol: 1.0e-12
+      )
+    end
+
+    test "accepts negative values" do
+      x = Nx.tensor([[-1.5, 2.0], [0.5, -3.0], [-2.0, 1.0], [3.0, 0.5], [2.5, -1.0], [4.0, 2.5]])
+      y = Nx.tensor([0, 0, 0, 1, 1, 1])
+
+      scores = FeatureSelection.f_classif(x, y, num_classes: 2)
+
+      assert_all_close(scores, Nx.tensor([22.32142857, 0.1322314]))
+    end
+
+    test "works with jit_apply" do
+      x = Nx.tensor([[5, 1], [3, 3], [4, 2], [1, 3], [0, 2], [2, 4]])
+      y = Nx.tensor([0, 0, 0, 1, 1, 1])
+
+      scores = Nx.Defn.jit_apply(&FeatureSelection.f_classif/3, [x, y, [num_classes: 2]])
+
+      assert_all_close(scores, Nx.tensor([13.5, 1.5]))
+    end
+
+    test "raises without num_classes" do
+      x = Nx.tensor([[1, 2], [3, 4]])
+      y = Nx.tensor([0, 1])
+
+      assert_raise NimbleOptions.ValidationError, fn ->
+        FeatureSelection.f_classif(x, y)
+      end
+    end
+  end
 end

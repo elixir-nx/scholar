@@ -20,6 +20,16 @@ defmodule Scholar.FeatureSelection do
 
   @chi2_schema NimbleOptions.new!(chi2_schema)
 
+  f_classif_schema = [
+    num_classes: [
+      type: :pos_integer,
+      required: true,
+      doc: "Number of different classes in `y`."
+    ]
+  ]
+
+  @f_classif_schema NimbleOptions.new!(f_classif_schema)
+
   @doc """
   Computes the chi-squared statistic between each feature and the target.
 
@@ -88,5 +98,56 @@ defmodule Scholar.FeatureSelection do
     terms = Nx.select(empty_class, 0, terms)
 
     Nx.sum(terms, axes: [0])
+  end
+
+  @doc """
+  Computes the ANOVA F-value between each feature and the target.
+
+  For each feature, the F-value is the ratio between the variance of the
+  class means and the variance within each class. Features with a higher
+  score separate the classes better.
+
+  `y` must contain integers between 0 and `num_classes` - 1 (inclusive).
+
+  ## Options
+
+  #{NimbleOptions.docs(@f_classif_schema)}
+
+  ## Return Values
+
+  Returns a tensor of shape `{num_features}` with the score of each feature.
+
+  ## Examples
+
+      iex> x = Nx.tensor([[5, 1], [3, 3], [4, 2], [1, 3], [0, 2], [2, 4]])
+      iex> y = Nx.tensor([0, 0, 0, 1, 1, 1])
+      iex> Scholar.FeatureSelection.f_classif(x, y, num_classes: 2)
+      #Nx.Tensor<
+        f32[2]
+        [13.5, 1.5]
+      >
+  """
+  deftransform f_classif(x, y, opts \\ []) do
+    f_classif_n(x, y, NimbleOptions.validate!(opts, @f_classif_schema))
+  end
+
+  defnp f_classif_n(x, y, opts) do
+    x = to_float(x)
+
+    classes = Nx.iota({1, opts[:num_classes]}, axis: 1)
+    y_one_hot = Nx.as_type(Nx.new_axis(y, 1) == classes, Nx.type(x))
+
+    class_counts = Nx.sum(y_one_hot, axes: [0])
+    class_sums = Nx.dot(y_one_hot, [0], x, [0])
+    class_means = class_sums / Nx.new_axis(class_counts, 1)
+
+    mean = Nx.mean(x, axes: [0])
+    between = Nx.sum(Nx.new_axis(class_counts, 1) * (class_means - mean) ** 2, axes: [0])
+    within = Nx.sum((x - Nx.dot(y_one_hot, class_means)) ** 2, axes: [0])
+
+    num_classes = Nx.sum(class_counts > 0)
+    num_samples = Nx.axis_size(x, 0)
+
+    between / (num_classes - 1) / (within / (num_samples - num_classes))
   end
 end
