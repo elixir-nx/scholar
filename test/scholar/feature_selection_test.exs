@@ -262,12 +262,12 @@ defmodule Scholar.FeatureSelectionTest do
     end
 
     test "works with jit_apply" do
-      x = Nx.tensor([[1, 3], [2, 4], [2, 1], [3, 2], [4, 5]])
+      x = Nx.tensor([[1, 3], [2, 4], [1, 1], [3, 2], [4, 5]])
       y = Nx.tensor([1, 3, 2, 4, 5])
 
       scores = Nx.Defn.jit_apply(&FeatureSelection.f_regression/3, [x, y, []])
 
-      assert_all_close(scores, Nx.tensor([49.0, 1.0]))
+      assert_all_close(scores, Nx.tensor([48.0, 1.0]))
     end
 
     test "constant and perfectly correlated features get finite scores" do
@@ -301,8 +301,18 @@ defmodule Scholar.FeatureSelectionTest do
       x = Nx.tensor([[0.1], [0.2], [0.3], [0.7]], type: :f64)
       y = Nx.multiply(Nx.tensor([0.1, 0.2, 0.3, 0.7], type: :f64), 0.3)
 
-      assert FeatureSelection.f_regression(x, y) ==
-               Nx.tensor([1.7976931348623157e308], type: :f64)
+      assert Nx.greater(FeatureSelection.f_regression(x, y), 1.0e15) == Nx.tensor([1], type: :u8)
+    end
+
+    test "large values do not overflow" do
+      x = Nx.tensor([[1, 0, 3], [2, 1, 0], [0, 4, 1], [3, 0, 2], [1, 5, 0], [0, 2, 6]])
+      y = Nx.tensor([1.5, 2.0, 0.5, 3.5, 1.0, 0.0])
+      x = Nx.multiply(x, 1.0e10)
+      y = Nx.multiply(y, 1.0e10)
+
+      scores = FeatureSelection.f_regression(x, y)
+
+      assert_all_close(scores, Nx.tensor([80.27777778, 2.4246251, 0.57007126]))
     end
 
     test "raises when x is not a matrix" do

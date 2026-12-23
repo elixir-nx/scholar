@@ -180,12 +180,12 @@ defmodule Scholar.FeatureSelection do
 
   ## Examples
 
-      iex> x = Nx.tensor([[1, 3], [2, 4], [2, 1], [3, 2], [4, 5]])
+      iex> x = Nx.tensor([[1, 3], [2, 4], [1, 1], [3, 2], [4, 5]])
       iex> y = Nx.tensor([1, 3, 2, 4, 5])
       iex> Scholar.FeatureSelection.f_regression(x, y)
       #Nx.Tensor<
         f32[2]
-        [49.0, 1.0]
+        [48.0, 1.0]
       >
   """
   deftransform f_regression(x, y, opts \\ []) do
@@ -204,13 +204,13 @@ defmodule Scholar.FeatureSelection do
         {x, y, Nx.axis_size(x, 0) - 1}
       end
 
-    xy = Nx.dot(y, x)
-    xx = Nx.sum(x ** 2, axes: [0])
-    yy = Nx.sum(y ** 2)
+    x = x / Nx.LinAlg.norm(x, axes: [0])
+    y = Nx.new_axis(y / Nx.LinAlg.norm(y), 1)
+    correlation = Nx.sum(x * y, axes: [0])
 
-    # rounding can make it negative when x and y are perfectly correlated
-    residual = Nx.max(xx * yy - xy ** 2, 0)
-    scores = degrees_of_freedom * xy ** 2 / residual
+    # same as 1 - r ** 2, without the cancellation when r is close to 1
+    unexplained = Nx.sum((x - y) ** 2, axes: [0]) * Nx.sum((x + y) ** 2, axes: [0]) / 4
+    scores = degrees_of_freedom * correlation ** 2 / unexplained
 
     if opts[:force_finite] do
       scores = Nx.select(Nx.is_nan(scores), 0, scores)
