@@ -147,7 +147,8 @@ defmodule Scholar.MixProject do
         ],
         "Feature selection": [
           Scholar.FeatureSelection,
-          Scholar.FeatureSelection.SelectKBest
+          Scholar.FeatureSelection.SelectKBest,
+          Scholar.FeatureSelection.SelectPercentile
         ],
         Metrics: [
           Scholar.Metrics.Classification,
