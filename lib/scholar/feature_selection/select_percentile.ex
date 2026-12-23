@@ -3,8 +3,9 @@ defmodule Scholar.FeatureSelection.SelectPercentile do
   Selects the features with scores in the given highest percentile.
 
   The scores are computed by a score function, such as
-  `Scholar.FeatureSelection.chi2/3`, which receives `x` and `y`
-  and returns one score per feature.
+  `Scholar.FeatureSelection.chi2/3` or `Scholar.FeatureSelection.f_classif/3`
+  for classification and `Scholar.FeatureSelection.f_regression/3` for
+  regression, which receives `x` and `y` and returns one score per feature.
 
   The number of selected features depends only on the number of features
   and on `:percentile`, so it is known at compile time. It is the number of
