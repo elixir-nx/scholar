@@ -145,6 +145,10 @@ defmodule Scholar.MixProject do
           Scholar.Preprocessing.RobustScaler,
           Scholar.Preprocessing.StandardScaler
         ],
+        "Feature selection": [
+          Scholar.FeatureSelection,
+          Scholar.FeatureSelection.SelectKBest
+        ],
         Metrics: [
           Scholar.Metrics.Classification,
           Scholar.Metrics.Clustering,
