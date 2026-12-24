@@ -85,5 +85,30 @@ defmodule Scholar.Interpolation.LinearTest do
              |> Scholar.Interpolation.Linear.predict(target) ==
                Nx.tensor([1.0, 2.0], type: :f64)
     end
+
+    test "small integer types do not wrap around" do
+      # Reference values taken from SciPy
+      target_x = Nx.tensor([0.5, 1.5, 2.5, 3.5])
+
+      for type <- [:u8, :s8] do
+        x = Nx.tensor([1, 2, 3, 4], type: type)
+        y = Nx.tensor([100, 14, 13, 110], type: type)
+
+        assert_all_close(
+          x |> Linear.fit(y) |> Linear.predict(target_x),
+          Nx.tensor([143.0, 57.0, 13.5, 61.5]),
+          atol: 1.0e-4
+        )
+      end
+
+      # the differences do not fit in the type of the inputs
+      x = Nx.tensor([-100, 0, 100], type: :s8)
+      y = Nx.tensor([-100, 100, -100], type: :s8)
+
+      assert_all_close(
+        x |> Linear.fit(y) |> Linear.predict(Nx.tensor([-50, 0, 50], type: :s8)),
+        Nx.tensor([0.0, 100.0, 0.0])
+      )
+    end
   end
 end

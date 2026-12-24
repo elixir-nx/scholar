@@ -85,5 +85,21 @@ defmodule Scholar.Interpolation.BezierSplineTest do
         ])
       )
     end
+
+    test "small integer types do not wrap around" do
+      x = [1, 2, 3, 4]
+      y = [100, 14, 13, 110]
+      target_x = Nx.tensor([0.5, 1.5, 2.5, 3.5])
+
+      expected =
+        Nx.tensor(x, type: :f32)
+        |> BezierSpline.fit(Nx.tensor(y, type: :f32))
+        |> BezierSpline.predict(target_x)
+
+      for type <- [:u8, :s8] do
+        model = BezierSpline.fit(Nx.tensor(x, type: type), Nx.tensor(y, type: type))
+        assert_all_close(BezierSpline.predict(model, target_x), expected)
+      end
+    end
   end
 end
