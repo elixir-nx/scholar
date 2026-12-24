@@ -92,10 +92,16 @@ defmodule Scholar.Interpolation.CubicSpline do
     x = Nx.take(x, sort_idx)
     y = Nx.take(y, sort_idx)
 
-    dx = Nx.diff(x)
-    dy = Nx.diff(y)
+    x_wide = widen_integer(x)
+    y_wide = widen_integer(y)
+
+    dx = Nx.diff(x_wide)
+    dy = Nx.diff(y_wide)
 
     slope = dy / dx
+
+    # the products of intervals below may overflow as integers
+    dx = Nx.as_type(dx, real_float_type(dx, slope))
 
     s =
       case {n, opts[:boundary_condition]} do
@@ -114,14 +120,14 @@ defmodule Scholar.Interpolation.CubicSpline do
         {_, :not_a_knot} ->
           up_diag =
             Nx.concatenate([
-              Nx.new_axis(x[2] - x[0], 0),
+              Nx.new_axis(x_wide[2] - x_wide[0], 0),
               dx[0..-2//1]
             ])
 
           low_diag =
             Nx.concatenate([
               dx[1..-1//1],
-              Nx.new_axis(x[-1] - x[-3], 0)
+              Nx.new_axis(x_wide[-1] - x_wide[-3], 0)
             ])
 
           main_diag =
@@ -137,10 +143,10 @@ defmodule Scholar.Interpolation.CubicSpline do
             |> Nx.put_diagonal(main_diag, offset: 0)
             |> Nx.put_diagonal(low_diag, offset: -1)
 
-          d = x[2] - x[0]
+          d = x_wide[2] - x_wide[0]
           b_0 = ((dx[0] + 2 * d) * dx[1] * slope[0] + dx[0] ** 2 * slope[1]) / d
 
-          d = x[-1] - x[-3]
+          d = x_wide[-1] - x_wide[-3]
           b_n = (dx[-1] ** 2 * slope[-2] + (2 * d + dx[-1]) * dx[-2] * slope[-1]) / d
 
           b =
@@ -178,9 +184,9 @@ defmodule Scholar.Interpolation.CubicSpline do
             |> Nx.put_diagonal(main_diag, offset: 0)
             |> Nx.put_diagonal(low_diag, offset: -1)
 
-          b_0 = 3 * (y[1] - y[0])
+          b_0 = 3 * dy[0]
 
-          b_n = 3 * (y[-1] - y[-2])
+          b_n = 3 * dy[-1]
 
           b =
             Nx.concatenate([
@@ -262,7 +268,9 @@ defmodule Scholar.Interpolation.CubicSpline do
 
     # each polynomial is calculated as if the origin was moved to the
     # x value that represents the start of the interval
-    x_poly = target_x - Nx.take(x, idx_poly)
+    x_poly = widen_integer(target_x) - widen_integer(Nx.take(x, idx_poly))
+    # integers would overflow when raised to the third power
+    x_poly = Nx.as_type(x_poly, real_float_type(x_poly, coefficients))
 
     result =
       x_poly

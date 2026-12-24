@@ -85,11 +85,14 @@ defmodule Scholar.Interpolation.Linear do
     x = Nx.take(x, sort_idx)
     y = Nx.take(y, sort_idx)
 
-    x0 = x[0..-2//1]
-    x1 = x[1..-1//1]
+    x_wide = widen_integer(x)
+    y_wide = widen_integer(y)
 
-    y0 = y[0..-2//1]
-    y1 = y[1..-1//1]
+    x0 = x_wide[0..-2//1]
+    x1 = x_wide[1..-1//1]
+
+    y0 = y_wide[0..-2//1]
+    y1 = y_wide[1..-1//1]
 
     a = (y1 - y0) / (x1 - x0)
     b = y0 - a * x0

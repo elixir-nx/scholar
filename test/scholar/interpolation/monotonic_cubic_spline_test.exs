@@ -198,5 +198,58 @@ defmodule Scholar.Interpolation.MonotonicCubicSplineTest do
         Nx.tensor([0.0, 0.5, 1.5, 2.625, -3.5, -8.0, 12.5, 34.0])
       )
     end
+
+    test "small integer types do not wrap around" do
+      # Reference values taken from SciPy
+      target_x = Nx.tensor([0.5, 1.5, 2.5, 3.5])
+
+      for type <- [:u8, :s8] do
+        x = Nx.tensor([1, 2, 3, 4], type: type)
+        y = Nx.tensor([100, 14, 13, 110], type: type)
+
+        assert_all_close(
+          x |> MonotonicCubicSpline.fit(y) |> MonotonicCubicSpline.predict(target_x),
+          Nx.tensor([159.3038793, 41.1846264, 13.2528736, 43.25]),
+          atol: 1.0e-4
+        )
+      end
+
+      # the differences do not fit in the type of the inputs
+      x = Nx.tensor([-100, 0, 100], type: :s8)
+      y = Nx.tensor([-100, 100, -100], type: :s8)
+
+      assert_all_close(
+        x
+        |> MonotonicCubicSpline.fit(y)
+        |> MonotonicCubicSpline.predict(Nx.tensor([-50, 0, 50], type: :s8)),
+        Nx.tensor([50.0, 100.0, 50.0])
+      )
+    end
+
+    test "integers far apart do not overflow" do
+      # Reference values taken from SciPy
+      x = Nx.tensor([0, 86_400, 172_800, 259_200])
+      y = Nx.tensor([10, 14, 13, 11])
+      target_x = Nx.tensor([43_200, 129_600, 216_000])
+
+      assert_all_close(
+        x |> MonotonicCubicSpline.fit(y) |> MonotonicCubicSpline.predict(target_x),
+        Nx.tensor([12.8125, 13.6666667, 12.1458333]),
+        atol: 1.0e-4
+      )
+    end
+
+    test "large integers keep their precision" do
+      # Reference values taken from SciPy. These x are not exact as :f32
+      x = Nx.tensor([1_700_000_000, 1_700_003_600, 1_700_007_200, 1_700_014_400])
+      y = Nx.tensor([10, 14, 13, 11])
+      target_x = Nx.tensor([1_700_001_800, 1_700_005_400, 1_700_009_000])
+
+      assert_all_close(
+        x |> MonotonicCubicSpline.fit(y) |> MonotonicCubicSpline.predict(target_x),
+        Nx.tensor([12.8125, 13.625, 12.5]),
+        atol: 1.0e-4
+      )
+    end
   end
 end

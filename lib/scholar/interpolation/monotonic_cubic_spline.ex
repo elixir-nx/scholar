@@ -82,8 +82,8 @@ defmodule Scholar.Interpolation.MonotonicCubicSpline do
     x = Nx.take(x, sort_idx)
     y = Nx.take(y, sort_idx)
 
-    dx = Nx.diff(x)
-    slope = Nx.diff(y) / dx
+    dx = x |> widen_integer() |> Nx.diff()
+    slope = (y |> widen_integer() |> Nx.diff()) / dx
 
     s = find_derivatives(dx, slope, n)
 
@@ -205,7 +205,9 @@ defmodule Scholar.Interpolation.MonotonicCubicSpline do
 
     # each polynomial is calculated as if the origin was moved to the
     # x value that represents the start of the interval
-    x_poly = target_x - Nx.take(x, idx_poly)
+    x_poly = widen_integer(target_x) - widen_integer(Nx.take(x, idx_poly))
+    # integers would overflow when raised to the third power
+    x_poly = Nx.as_type(x_poly, real_float_type(x_poly, coefficients))
 
     result =
       x_poly

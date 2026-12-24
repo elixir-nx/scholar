@@ -23,6 +23,7 @@ defmodule Scholar.Interpolation.BezierSpline do
     * [2] - [Spline equation derivation](https://www.particleincell.com/2012/bezier-splines/)
   """
   import Nx.Defn
+  import Scholar.Shared
 
   @derive {Nx.Container, containers: [:coefficients, :k]}
   defstruct [:coefficients, :k]
@@ -101,7 +102,8 @@ defmodule Scholar.Interpolation.BezierSpline do
       |> Nx.put_diagonal(d_main)
       |> Nx.put_diagonal(d_up, offset: 1)
 
-    k = Nx.stack([x, y], axis: 1)
+    points = Nx.stack([x, y], axis: 1)
+    k = widen_integer(points)
 
     b = 2 * (2 * k[0..(n - 1)] + k[1..n])
 
@@ -134,7 +136,7 @@ defmodule Scholar.Interpolation.BezierSpline do
         axis: 1
       )
 
-    %__MODULE__{coefficients: coefficients, k: k}
+    %__MODULE__{coefficients: coefficients, k: points}
   end
 
   predict_opts = [
@@ -198,8 +200,8 @@ defmodule Scholar.Interpolation.BezierSpline do
 
     coef_poly = Nx.take(coefficients, idx_poly)
 
-    x_curr = Nx.take(x, idx_poly)
-    x_next = Nx.take(x, idx_poly + 1)
+    x_curr = x |> Nx.take(idx_poly) |> widen_integer()
+    x_next = x |> Nx.take(idx_poly + 1) |> widen_integer()
 
     t = t_from_x(x_poly, x_curr, x_next, coef_poly, opts)
 

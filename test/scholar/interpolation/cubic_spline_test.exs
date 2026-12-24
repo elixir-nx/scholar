@@ -267,5 +267,62 @@ defmodule Scholar.Interpolation.CubicSplineTest do
         ])
       )
     end
+
+    test "small integer types do not wrap around" do
+      # Reference values taken from SciPy
+      target_x = Nx.tensor([0.5, 1.5, 2.5, 3.5])
+
+      for type <- [:u8, :s8] do
+        x = Nx.tensor([1, 2, 3, 4], type: type)
+        y = Nx.tensor([100, 14, 13, 110], type: type)
+
+        assert_all_close(
+          x |> CubicSpline.fit(y) |> CubicSpline.predict(target_x),
+          Nx.tensor([170.8125, 47.1875, 2.0625, 48.4375]),
+          atol: 1.0e-4
+        )
+      end
+
+      # the differences do not fit in the type of the inputs
+      x = Nx.tensor([-100, 0, 100], type: :s8)
+      y = Nx.tensor([-100, 100, -100], type: :s8)
+
+      assert_all_close(
+        x |> CubicSpline.fit(y) |> CubicSpline.predict(Nx.tensor([-50, 0, 50], type: :s8)),
+        Nx.tensor([50.0, 100.0, 50.0])
+      )
+    end
+
+    test "integers far apart do not overflow" do
+      # Reference values taken from SciPy
+      x = Nx.tensor([0, 86_400, 172_800, 259_200])
+      y = Nx.tensor([10, 14, 13, 11])
+      target_x = Nx.tensor([43_200, 129_600, 216_000])
+
+      assert_all_close(
+        x |> CubicSpline.fit(y) |> CubicSpline.predict(target_x),
+        Nx.tensor([12.875, 13.875, 11.875]),
+        atol: 1.0e-4
+      )
+
+      assert_all_close(
+        x |> CubicSpline.fit(y, boundary_condition: :natural) |> CubicSpline.predict(target_x),
+        Nx.tensor([12.475, 13.95, 11.975]),
+        atol: 1.0e-4
+      )
+    end
+
+    test "large integers keep their precision" do
+      # Reference values taken from SciPy. These x are not exact as :f32
+      x = Nx.tensor([1_700_000_000, 1_700_003_600, 1_700_007_200, 1_700_014_400])
+      y = Nx.tensor([10, 14, 13, 11])
+      target_x = Nx.tensor([1_700_001_800, 1_700_005_400, 1_700_009_000])
+
+      assert_all_close(
+        x |> CubicSpline.fit(y) |> CubicSpline.predict(target_x),
+        Nx.tensor([12.859375, 13.890625, 11.796875]),
+        atol: 1.0e-4
+      )
+    end
   end
 end

@@ -98,6 +98,21 @@ defmodule Scholar.Shared do
     Nx.as_type(tensor, type)
   end
 
+  @doc """
+  Returns the floating type for real computations between `left` and `right`.
+  """
+  deftransform real_float_type(left, right) do
+    Nx.Type.merge(to_float_type(left), right |> to_float_type() |> Nx.Type.to_real())
+  end
+
+  @doc """
+  Converts integer tensors to `:s64`, so that subtracting them neither wraps
+  around (unsigned types) nor overflows (narrow types). Other types are kept.
+  """
+  deftransform widen_integer(tensor) do
+    if tensor |> Nx.type() |> Nx.Type.integer?(), do: Nx.as_type(tensor, :s64), else: tensor
+  end
+
   deftransform validate_weights(weights, num_samples, opts \\ []) do
     type = opts[:type]
 
