@@ -191,11 +191,9 @@ defmodule Scholar.Preprocessing.OrdinalEncoder do
     indices = Nx.argsort(tensor, type: :u64)
     sorted = Nx.take(tensor, indices)
 
-    change_indices =
-      Nx.concatenate([
-        Nx.tensor([true]),
-        sorted[0..(size - 2)] != sorted[1..(size - 1)]
-      ])
+    positions = Nx.iota({size})
+    previous = Nx.take(sorted, Nx.max(positions - 1, 0))
+    change_indices = positions == 0 or sorted != previous
 
     ordinal_values =
       change_indices
