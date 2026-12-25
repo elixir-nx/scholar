@@ -84,7 +84,7 @@ defmodule Scholar.Preprocessing.Normalizer do
                 "expected :norm to be one of: :euclidean, :manhattan, and :chebyshev, got: #{inspect(other)}"
       end
 
-    shape_to_broadcast = unsqueezed_reduced_shape(shape, opts[:axes])
+    shape_to_broadcast = unsqueezed_reduced_shape(tensor, opts[:axes])
 
     norm =
       Nx.select(norm == 0.0, Nx.tensor(1.0, type: type), norm) |> Nx.reshape(shape_to_broadcast)
@@ -92,9 +92,11 @@ defmodule Scholar.Preprocessing.Normalizer do
     tensor / norm
   end
 
-  deftransformp unsqueezed_reduced_shape(shape, axes) do
+  deftransformp unsqueezed_reduced_shape(tensor, axes) do
+    shape = Nx.shape(tensor)
+
     if axes != nil do
-      Enum.reduce(axes, shape, &put_elem(&2, &1, 1))
+      Enum.reduce(axes, shape, &put_elem(&2, Nx.axis_index(tensor, &1), 1))
     else
       Tuple.duplicate(1, Nx.rank(shape))
     end
