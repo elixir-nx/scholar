@@ -3,8 +3,9 @@ defmodule Scholar.FeatureSelection.SelectKBest do
   Selects the `k` features with the highest scores.
 
   The scores are computed by a score function, such as
-  `Scholar.FeatureSelection.chi2/3`, which receives `x` and `y`
-  and returns one score per feature.
+  `Scholar.FeatureSelection.chi2/3` or `Scholar.FeatureSelection.f_classif/3`
+  for classification and `Scholar.FeatureSelection.f_regression/3` for
+  regression, which receives `x` and `y` and returns one score per feature.
   """
   import Nx.Defn
 

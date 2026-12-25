@@ -24,6 +24,44 @@ defmodule Scholar.FeatureSelection.SelectKBestTest do
       assert model.indices == Nx.tensor([1, 2])
     end
 
+    test "matches scikit-learn with f_classif" do
+      x =
+        Nx.tensor([
+          [1, 0, 3, 2],
+          [2, 1, 0, 0],
+          [0, 4, 1, 3],
+          [3, 0, 2, 1],
+          [1, 5, 0, 0],
+          [0, 2, 6, 2]
+        ])
+
+      y = Nx.tensor([0, 0, 1, 1, 2, 2])
+
+      model = SelectKBest.fit(x, y, &FeatureSelection.f_classif(&1, &2, num_classes: 3), k: 2)
+
+      assert_all_close(model.scores, Nx.tensor([0.36363636, 1.03846154, 0.19565217, 0.33333333]))
+      assert model.indices == Nx.tensor([0, 1])
+    end
+
+    test "matches scikit-learn with f_regression" do
+      x =
+        Nx.tensor([
+          [1, 0, 3, 2],
+          [2, 1, 0, 0],
+          [0, 4, 1, 3],
+          [3, 0, 2, 1],
+          [1, 5, 0, 0],
+          [0, 2, 6, 2]
+        ])
+
+      y = Nx.tensor([1.5, 2.0, 0.5, 3.5, 1.0, 0.0])
+
+      model = SelectKBest.fit(x, y, &FeatureSelection.f_regression/2, k: 2)
+
+      assert_all_close(model.scores, Nx.tensor([80.27777778, 2.4246251, 0.57007126, 0.97859327]))
+      assert model.indices == Nx.tensor([0, 1])
+    end
+
     test "selects the features with the highest indices on ties" do
       x = Nx.broadcast(0.0, {2, 4})
       y = Nx.tensor([0, 1])
