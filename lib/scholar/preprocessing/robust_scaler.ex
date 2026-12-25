@@ -119,6 +119,7 @@ defmodule Scholar.Preprocessing.RobustScaler do
   end
 
   defnp scale(tensor, medians, iqr) do
+    tensor = Nx.as_type(tensor, Nx.Type.to_floating(Nx.type(tensor)))
     (tensor - medians) / Nx.select(iqr == 0, 1.0, iqr)
   end
 

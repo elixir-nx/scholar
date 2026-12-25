@@ -74,6 +74,13 @@ defmodule Scholar.Preprocessing.RobustScalerTest do
       assert_all_close(RobustScaler.fit_transform(data), expected)
     end
 
+    test "handles unsigned integer data below the median" do
+      data = Nx.tensor([[0], [5], [10]], type: :u8)
+      expected = Nx.tensor([[-1.0], [0.0], [1.0]])
+
+      assert_all_close(RobustScaler.fit_transform(data), expected)
+    end
+
     test "handles data with extreme outliers" do
       data = Nx.tensor([[1, 2, 3], [1000, 2000, 3000], [-1000, -2000, -3000]])
 
