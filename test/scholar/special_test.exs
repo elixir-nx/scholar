@@ -171,4 +171,116 @@ defmodule Scholar.SpecialTest do
       assert_all_close(result, Nx.tensor([0.8491450360846096, 0.30621891841327825]))
     end
   end
+
+  describe "betainc" do
+    defp betainc_a, do: [0.5, 2.0, 5.0, 2.0, 10.0, 1.0, 0.1, 30.0, 5.0, 400.0]
+    defp betainc_b, do: [0.5, 3.0, 2.0, 3.0, 10.0, 1.0, 4.0, 0.7, 100.0, 350.0]
+    defp betainc_x, do: [0.2, 0.1, 0.9, 0.4, 0.6, 0.3, 0.7, 0.95, 0.1, 0.63]
+
+    defp betainc_expected(type) do
+      Nx.tensor(
+        [
+          0.2951672353008665,
+          0.05230000000000001,
+          0.885735,
+          0.5247999999999999,
+          0.8139079785845882,
+          0.3,
+          0.9996895624526323,
+          0.1290598446998223,
+          0.9820623568927427,
+          0.9999999670727922
+        ],
+        type: type
+      )
+    end
+
+    test "matches scipy" do
+      a = Nx.tensor(betainc_a())
+      b = Nx.tensor(betainc_b())
+      x = Nx.tensor(betainc_x())
+      assert_all_close(Special.betainc(a, b, x), betainc_expected(:f32))
+    end
+
+    test "works with f64" do
+      a = Nx.tensor(betainc_a(), type: :f64)
+      b = Nx.tensor(betainc_b(), type: :f64)
+      x = Nx.tensor(betainc_x(), type: :f64)
+
+      assert_all_close(Special.betainc(a, b, x), betainc_expected(:f64),
+        atol: 1.0e-13,
+        rtol: 1.0e-13
+      )
+    end
+
+    test "matches scipy with large a" do
+      result = Special.betainc(Nx.tensor([40000.0]), 2.5, Nx.tensor([0.9999375]))
+      assert_all_close(result, Nx.tensor([0.4156029762816324]))
+    end
+
+    test "matches scipy with large a and b" do
+      a = Nx.tensor([5726.05810546875, 3033.931640625])
+      b = Nx.tensor([5607.0966796875, 5546.0556640625])
+      x = Nx.tensor([0.5061280727386475, 0.35480520129203796])
+      expected = Nx.tensor([0.5742646008522031, 0.592699857334876])
+      assert_all_close(Special.betainc(a, b, x), expected, atol: 1.0e-5, rtol: 1.0e-5)
+    end
+
+    test "matches scipy with small a and large b" do
+      a = Nx.tensor([0.002, 0.5])
+      b = Nx.tensor([9600.0, 10000.0])
+      x = Nx.tensor([1.2e-6, 3.0e-5])
+      expected = Nx.tensor([0.9922311084273947, 0.5614196789235263])
+      assert_all_close(Special.betainc(a, b, x), expected, atol: 1.0e-5, rtol: 1.0e-5)
+    end
+
+    test "keeps the precision of small results" do
+      a = Nx.tensor([2.0, 0.5, 1000.0], type: :f64)
+      b = Nx.tensor([3.0, 2.0, 0.3], type: :f64)
+      x = Nx.tensor([1.0e-30, 1.0e-200, 0.9], type: :f64)
+
+      expected =
+        Nx.tensor([6.000000000000003e-60, 1.4999999999999995e-100, 2.3113401689041297e-48],
+          type: :f64
+        )
+
+      assert_all_close(Special.betainc(a, b, x), expected, atol: 0.0, rtol: 1.0e-13)
+    end
+
+    test "matches scipy at the edges" do
+      assert Special.betainc(2.0, 3.0, Nx.tensor([0.0, 1.0])) == Nx.tensor([0.0, 1.0])
+    end
+
+    test "returns NaN outside of the domain" do
+      a = Nx.tensor([0.0, 2.0, -1.0, 2.0, 2.0, 2.0, :infinity, 2.0, :nan, 2.0])
+      b = Nx.tensor([3.0, 0.0, 3.0, -1.0, 3.0, 3.0, 3.0, :infinity, 3.0, 3.0])
+      x = Nx.tensor([0.5, 0.5, 0.5, 0.5, -0.1, 1.1, 0.5, 0.5, 0.5, :nan])
+
+      assert Nx.is_nan(Special.betainc(a, b, x)) ==
+               Nx.tensor([1, 1, 1, 1, 1, 1, 1, 1, 1, 1], type: :u8)
+    end
+
+    test "returns NaN when it does not converge" do
+      a = Nx.tensor([1.0e10, 2.0], type: :f64)
+      assert Nx.is_nan(Special.betainc(a, a, 0.5)) == Nx.tensor([1, 0], type: :u8)
+    end
+
+    test "broadcasts a, b and x" do
+      result = Special.betainc(Nx.tensor([[1.0], [2.0]]), 3.0, Nx.tensor([0.2, 0.5]))
+      expected = Nx.tensor([[0.4880000000000001, 0.875], [0.18080000000000004, 0.6875]])
+      assert_all_close(result, expected)
+    end
+
+    test "works with integers" do
+      assert_all_close(
+        Special.betainc(2, 3, Nx.tensor([0.25, 0.5])),
+        Nx.tensor([0.26171875, 0.6875])
+      )
+    end
+
+    test "works with jit_apply" do
+      result = Nx.Defn.jit_apply(&Special.betainc/3, [2.5, 1.5, Nx.tensor([0.3, 0.8])])
+      assert_all_close(result, Nx.tensor([0.08894372317066562, 0.7489717355832856]))
+    end
+  end
 end
