@@ -5,7 +5,8 @@ defmodule Scholar.FeatureSelection.SelectKBest do
   The scores are computed by a score function, such as
   `Scholar.FeatureSelection.chi2/3` or `Scholar.FeatureSelection.f_classif/3`
   for classification and `Scholar.FeatureSelection.f_regression/3` for
-  regression, which receives `x` and `y` and returns one score per feature.
+  regression, which receives `x` and `y` and returns the score of each
+  feature, optionally with its p-value.
   """
   import Nx.Defn
 
@@ -25,9 +26,10 @@ defmodule Scholar.FeatureSelection.SelectKBest do
   @doc """
   Scores the features of `x` with `score_function` and selects the `k` best.
 
-  `score_function` receives `x` and `y` and must return a tensor of
-  shape `{num_features}`. On ties, the features with the highest
-  indices are selected. `NaN` scores are treated as the lowest scores.
+  `score_function` receives `x` and `y` and must return the scores as a
+  tensor of shape `{num_features}`, or a tuple `{scores, pvalues}`. On ties,
+  the features with the highest indices are selected. `NaN` scores are treated
+  as the lowest scores.
 
   ## Options
 
@@ -72,7 +74,7 @@ defmodule Scholar.FeatureSelection.SelectKBest do
 
   defnp fit_n(x, y, score_function, opts) do
     k = opts[:k]
-    scores = score_function.(x, y)
+    scores = score_function.(x, y) |> scores()
     num_features = Nx.axis_size(scores, 0)
 
     ranking_scores =
@@ -86,6 +88,9 @@ defmodule Scholar.FeatureSelection.SelectKBest do
 
     %__MODULE__{scores: scores, indices: indices}
   end
+
+  deftransformp scores({scores, _pvalues}), do: scores
+  deftransformp scores(scores), do: scores
 
   @doc """
   Keeps only the features of `x` selected by a fitted model.

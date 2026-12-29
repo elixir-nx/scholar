@@ -5,7 +5,8 @@ defmodule Scholar.FeatureSelection.SelectPercentile do
   The scores are computed by a score function, such as
   `Scholar.FeatureSelection.chi2/3` or `Scholar.FeatureSelection.f_classif/3`
   for classification and `Scholar.FeatureSelection.f_regression/3` for
-  regression, which receives `x` and `y` and returns one score per feature.
+  regression, which receives `x` and `y` and returns the score of each
+  feature, optionally with its p-value.
 
   The number of selected features depends only on the number of features
   and on `:percentile`, so it is known at compile time. It is the number of
@@ -32,9 +33,10 @@ defmodule Scholar.FeatureSelection.SelectPercentile do
   Scores the features of `x` with `score_function` and selects the ones in
   the highest `:percentile`.
 
-  `score_function` receives `x` and `y` and must return a tensor of
-  shape `{num_features}`. On ties, the features with the lowest
-  indices are selected. `NaN` scores are treated as the lowest scores.
+  `score_function` receives `x` and `y` and must return the scores as a
+  tensor of shape `{num_features}`, or a tuple `{scores, pvalues}`. On ties,
+  the features with the lowest indices are selected. `NaN` scores are treated
+  as the lowest scores.
 
   ## Options
 
@@ -86,7 +88,7 @@ defmodule Scholar.FeatureSelection.SelectPercentile do
   end
 
   defnp fit_n(x, y, score_function, opts) do
-    scores = score_function.(x, y)
+    scores = score_function.(x, y) |> scores()
 
     ranking_scores =
       Nx.select(Nx.is_nan(scores), Nx.Constants.min_finite(Nx.type(scores)), scores)
@@ -99,6 +101,9 @@ defmodule Scholar.FeatureSelection.SelectPercentile do
 
     %__MODULE__{scores: scores, indices: indices}
   end
+
+  deftransformp scores({scores, _pvalues}), do: scores
+  deftransformp scores(scores), do: scores
 
   @doc """
   Keeps only the features of `x` selected by a fitted model.

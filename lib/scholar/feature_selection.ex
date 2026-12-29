@@ -69,16 +69,24 @@ defmodule Scholar.FeatureSelection do
 
   ## Return Values
 
-  Returns a tensor of shape `{num_features}` with the score of each feature.
+  Returns a tuple `{scores, pvalues}` of tensors of shape `{num_features}`
+  with the score of each feature and its p-value, from the chi-squared
+  distribution with the number of classes in `y` minus 1 degrees of freedom.
 
   ## Examples
 
       iex> x = Nx.tensor([[5, 2], [3, 2], [4, 2], [2, 2], [1, 2], [1, 2], [1, 2], [1, 2], [1, 2], [1, 2]])
       iex> y = Nx.tensor([0, 0, 0, 0, 1, 1, 1, 1, 1, 1])
-      iex> Scholar.FeatureSelection.chi2(x, y, num_classes: 2)
+      iex> {scores, pvalues} = Scholar.FeatureSelection.chi2(x, y, num_classes: 2)
+      iex> scores
       #Nx.Tensor<
         f32[2]
         [7.5, 0.0]
+      >
+      iex> pvalues
+      #Nx.Tensor<
+        f32[2]
+        [0.0061698966, 1.0]
       >
   """
   deftransform chi2(x, y, opts \\ []) do
@@ -103,7 +111,11 @@ defmodule Scholar.FeatureSelection do
     empty_class = Nx.broadcast(Nx.new_axis(class_fraction, 1) == 0, terms)
     terms = Nx.select(empty_class, 0, terms)
 
-    Nx.sum(terms, axes: [0])
+    scores = Nx.sum(terms, axes: [0])
+    degrees_of_freedom = Nx.sum(class_fraction > 0) - 1
+    pvalues = Scholar.Special.gammaincc(degrees_of_freedom / 2, scores / 2)
+    # with a single class the score may round away from 0, where gammaincc(0, x) is 0
+    {scores, Nx.select(degrees_of_freedom > 0, pvalues, Nx.Constants.nan(Nx.type(pvalues)))}
   end
 
   @doc """
@@ -122,16 +134,25 @@ defmodule Scholar.FeatureSelection do
 
   ## Return Values
 
-  Returns a tensor of shape `{num_features}` with the score of each feature.
+  Returns a tuple `{scores, pvalues}` of tensors of shape `{num_features}`
+  with the score of each feature and its p-value, from the F distribution
+  with the number of classes in `y` minus 1 and the number of samples minus
+  the number of classes degrees of freedom.
 
   ## Examples
 
       iex> x = Nx.tensor([[5, 1], [3, 3], [4, 2], [1, 3], [0, 2], [2, 4]])
       iex> y = Nx.tensor([0, 0, 0, 1, 1, 1])
-      iex> Scholar.FeatureSelection.f_classif(x, y, num_classes: 2)
+      iex> {scores, pvalues} = Scholar.FeatureSelection.f_classif(x, y, num_classes: 2)
+      iex> scores
       #Nx.Tensor<
         f32[2]
         [13.5, 1.5]
+      >
+      iex> pvalues
+      #Nx.Tensor<
+        f32[2]
+        [0.021311626, 0.28786492]
       >
   """
   deftransform f_classif(x, y, opts \\ []) do
@@ -157,7 +178,8 @@ defmodule Scholar.FeatureSelection do
     num_classes = Nx.sum(class_counts > 0)
     num_samples = Nx.axis_size(x, 0)
 
-    between / (num_classes - 1) / (within / (num_samples - num_classes))
+    scores = between / (num_classes - 1) / (within / (num_samples - num_classes))
+    {scores, f_pvalues(scores, num_classes - 1, num_samples - num_classes)}
   end
 
   @doc """
@@ -176,16 +198,26 @@ defmodule Scholar.FeatureSelection do
 
   ## Return Values
 
-  Returns a tensor of shape `{num_features}` with the score of each feature.
+  Returns a tuple `{scores, pvalues}` of tensors of shape `{num_features}`
+  with the score of each feature and its p-value, from the F distribution
+  with 1 and `degrees_of_freedom` degrees of freedom. The p-values are not
+  affected by `:force_finite`, except that NaN scores replaced by 0 get a
+  p-value of 1.
 
   ## Examples
 
       iex> x = Nx.tensor([[1, 3], [2, 4], [1, 1], [3, 2], [4, 5]])
       iex> y = Nx.tensor([1, 3, 2, 4, 5])
-      iex> Scholar.FeatureSelection.f_regression(x, y)
+      iex> {scores, pvalues} = Scholar.FeatureSelection.f_regression(x, y)
+      iex> scores
       #Nx.Tensor<
         f32[2]
         [48.0, 1.0]
+      >
+      iex> pvalues
+      #Nx.Tensor<
+        f32[2]
+        [0.0061653736, 0.39100218]
       >
   """
   deftransform f_regression(x, y, opts \\ []) do
@@ -211,13 +243,28 @@ defmodule Scholar.FeatureSelection do
     # same as 1 - r ** 2, without the cancellation when r is close to 1
     unexplained = Nx.sum((x - y) ** 2, axes: [0]) * Nx.sum((x + y) ** 2, axes: [0]) / 4
     scores = degrees_of_freedom * correlation ** 2 / unexplained
+    pvalues = f_pvalues(scores, 1, degrees_of_freedom)
 
     if opts[:force_finite] do
-      scores = Nx.select(Nx.is_nan(scores), 0, scores)
-      Nx.select(Nx.is_infinity(scores), Nx.Constants.max_finite(Nx.type(scores)), scores)
+      nan = Nx.is_nan(scores)
+      scores = Nx.select(nan, 0, scores)
+      scores = Nx.select(Nx.is_infinity(scores), Nx.Constants.max_finite(Nx.type(scores)), scores)
+      {scores, Nx.select(nan, 1, pvalues)}
     else
-      scores
+      {scores, pvalues}
     end
+  end
+
+  # like Boost, passes the smaller of x and 1 - x, as rounding 1 - x loses precision
+  defnp f_pvalues(scores, numerator_dof, denominator_dof) do
+    weighted = numerator_dof * scores
+    total = denominator_dof + weighted
+
+    Nx.select(
+      weighted > denominator_dof,
+      Scholar.Special.betainc(denominator_dof / 2, numerator_dof / 2, denominator_dof / total),
+      Scholar.Special.betaincc(numerator_dof / 2, denominator_dof / 2, weighted / total)
+    )
   end
 
   defp validate_input!(x, y) do
