@@ -219,6 +219,13 @@ defmodule Scholar.Interpolation.BezierSpline do
     # followed by some iterations of binary search for the t
     # entries that haven't converged yet.
     t = (x_poly - x_curr) / (x_next - x_curr)
+
+    # the loops below need x_poly and t in the type polynomial_at_t returns,
+    # which may be wider than the type of the target
+    type = real_float_type(t, coef_poly)
+    t = Nx.as_type(t, type)
+    x_poly = Nx.as_type(x_poly, type)
+
     t_min = Nx.broadcast(Nx.tensor(0.0, type: Nx.type(t)), t)
     t_max = Nx.broadcast(Nx.tensor(1.0, type: Nx.type(t)), t)
 
