@@ -16,8 +16,8 @@ defmodule Scholar.FeatureSelection.SelectPercentile do
   """
   import Nx.Defn
 
-  @derive {Nx.Container, containers: [:scores, :indices]}
-  defstruct [:scores, :indices]
+  @derive {Nx.Container, containers: [:scores, :pvalues, :indices]}
+  defstruct [:scores, :pvalues, :indices]
 
   opts = [
     percentile: [
@@ -47,6 +47,9 @@ defmodule Scholar.FeatureSelection.SelectPercentile do
   The function returns a struct with the following parameters:
 
     * `:scores` - Score of each feature.
+
+    * `:pvalues` - P-value of each feature, or NaN when `score_function`
+      returns only the scores.
 
     * `:indices` - Indices of the selected features, in ascending order.
 
@@ -88,7 +91,7 @@ defmodule Scholar.FeatureSelection.SelectPercentile do
   end
 
   defnp fit_n(x, y, score_function, opts) do
-    scores = score_function.(x, y) |> scores()
+    {scores, pvalues} = score_function.(x, y) |> scores_and_pvalues()
 
     ranking_scores =
       Nx.select(Nx.is_nan(scores), Nx.Constants.min_finite(Nx.type(scores)), scores)
@@ -99,11 +102,15 @@ defmodule Scholar.FeatureSelection.SelectPercentile do
       |> Nx.slice_along_axis(0, opts[:num_selected])
       |> Nx.sort()
 
-    %__MODULE__{scores: scores, indices: indices}
+    %__MODULE__{scores: scores, pvalues: pvalues, indices: indices}
   end
 
-  deftransformp scores({scores, _pvalues}), do: scores
-  deftransformp scores(scores), do: scores
+  deftransformp scores_and_pvalues({scores, pvalues}), do: {scores, pvalues}
+
+  deftransformp scores_and_pvalues(scores) do
+    nan = Nx.Constants.nan(Nx.Type.to_floating(Nx.type(scores)))
+    {scores, Nx.broadcast(nan, scores)}
+  end
 
   @doc """
   Keeps only the features of `x` selected by a fitted model.

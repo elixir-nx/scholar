@@ -21,6 +21,7 @@ defmodule Scholar.FeatureSelection.SelectKBestTest do
       model = SelectKBest.fit(x, y, &FeatureSelection.chi2(&1, &2, num_classes: 3), k: 2)
 
       assert_all_close(model.scores, Nx.tensor([1.14285714, 4.5, 1.5, 1.0]))
+      assert_all_close(model.pvalues, Nx.tensor([0.56471812, 0.10539922, 0.47236655, 0.60653066]))
       assert model.indices == Nx.tensor([1, 2])
     end
 
@@ -40,6 +41,7 @@ defmodule Scholar.FeatureSelection.SelectKBestTest do
       model = SelectKBest.fit(x, y, &FeatureSelection.f_classif(&1, &2, num_classes: 3), k: 2)
 
       assert_all_close(model.scores, Nx.tensor([0.36363636, 1.03846154, 0.19565217, 0.33333333]))
+      assert_all_close(model.pvalues, Nx.tensor([0.72209631, 0.45423543, 0.8320161, 0.7400733]))
       assert model.indices == Nx.tensor([0, 1])
     end
 
@@ -59,6 +61,12 @@ defmodule Scholar.FeatureSelection.SelectKBestTest do
       model = SelectKBest.fit(x, y, &FeatureSelection.f_regression/2, k: 2)
 
       assert_all_close(model.scores, Nx.tensor([80.27777778, 2.4246251, 0.57007126, 0.97859327]))
+
+      assert_all_close(
+        model.pvalues,
+        Nx.tensor([8.58476899e-4, 0.19443387, 0.49224969, 0.37854594])
+      )
+
       assert model.indices == Nx.tensor([0, 1])
     end
 
@@ -72,6 +80,17 @@ defmodule Scholar.FeatureSelection.SelectKBestTest do
 
       score_function = fn _x, _y -> Nx.tensor([3.0, 3.0, 3.0, 3.0]) end
       assert SelectKBest.fit(x, y, score_function, k: 2).indices == Nx.tensor([2, 3])
+    end
+
+    test "gives NaN p-values when the score function returns only the scores" do
+      x = Nx.broadcast(0.0, {2, 3})
+      y = Nx.tensor([0, 1])
+      score_function = fn _x, _y -> Nx.tensor([1, 3, 2]) end
+
+      model = SelectKBest.fit(x, y, score_function, k: 2)
+
+      assert Nx.is_nan(model.pvalues) == Nx.tensor([1, 1, 1], type: :u8)
+      assert model.indices == Nx.tensor([1, 2])
     end
 
     test "treats NaN scores as the lowest" do
@@ -102,6 +121,7 @@ defmodule Scholar.FeatureSelection.SelectKBestTest do
       model = Nx.Defn.jit_apply(&SelectKBest.fit/4, [x, y, score_function, [k: 2]])
 
       assert_all_close(model.scores, Nx.tensor([1.14285714, 4.5, 1.5, 1.0]))
+      assert_all_close(model.pvalues, Nx.tensor([0.56471812, 0.10539922, 0.47236655, 0.60653066]))
       assert model.indices == Nx.tensor([1, 2])
     end
 

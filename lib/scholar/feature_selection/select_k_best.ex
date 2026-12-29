@@ -10,8 +10,8 @@ defmodule Scholar.FeatureSelection.SelectKBest do
   """
   import Nx.Defn
 
-  @derive {Nx.Container, containers: [:scores, :indices]}
-  defstruct [:scores, :indices]
+  @derive {Nx.Container, containers: [:scores, :pvalues, :indices]}
+  defstruct [:scores, :pvalues, :indices]
 
   opts = [
     k: [
@@ -40,6 +40,9 @@ defmodule Scholar.FeatureSelection.SelectKBest do
   The function returns a struct with the following parameters:
 
     * `:scores` - Score of each feature.
+
+    * `:pvalues` - P-value of each feature, or NaN when `score_function`
+      returns only the scores.
 
     * `:indices` - Indices of the selected features, in ascending order.
 
@@ -74,7 +77,7 @@ defmodule Scholar.FeatureSelection.SelectKBest do
 
   defnp fit_n(x, y, score_function, opts) do
     k = opts[:k]
-    scores = score_function.(x, y) |> scores()
+    {scores, pvalues} = score_function.(x, y) |> scores_and_pvalues()
     num_features = Nx.axis_size(scores, 0)
 
     ranking_scores =
@@ -86,11 +89,15 @@ defmodule Scholar.FeatureSelection.SelectKBest do
       |> Nx.slice_along_axis(num_features - k, k)
       |> Nx.sort()
 
-    %__MODULE__{scores: scores, indices: indices}
+    %__MODULE__{scores: scores, pvalues: pvalues, indices: indices}
   end
 
-  deftransformp scores({scores, _pvalues}), do: scores
-  deftransformp scores(scores), do: scores
+  deftransformp scores_and_pvalues({scores, pvalues}), do: {scores, pvalues}
+
+  deftransformp scores_and_pvalues(scores) do
+    nan = Nx.Constants.nan(Nx.Type.to_floating(Nx.type(scores)))
+    {scores, Nx.broadcast(nan, scores)}
+  end
 
   @doc """
   Keeps only the features of `x` selected by a fitted model.
