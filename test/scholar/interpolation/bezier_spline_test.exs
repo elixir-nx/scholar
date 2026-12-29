@@ -101,5 +101,29 @@ defmodule Scholar.Interpolation.BezierSplineTest do
         assert_all_close(BezierSpline.predict(model, target_x), expected)
       end
     end
+
+    test "predict/2 with integer targets" do
+      model = BezierSpline.fit(Nx.tensor([0, 2, 4, 6]), Nx.tensor([0, 1, 8, 1]))
+
+      for type <- [:u8, :s32, :s64] do
+        assert_all_close(
+          BezierSpline.predict(model, Nx.tensor([1, 2, 3, 5], type: type)),
+          Nx.tensor([-0.45, 1.0, 5.1, 6.05]),
+          atol: 1.0e-3
+        )
+      end
+    end
+
+    test "predict/2 with targets of a narrower type than the coefficients" do
+      for {model_type, target_type} <- [f64: :f32, f16: :f16] do
+        x = Nx.tensor([0, 2, 4, 6], type: model_type)
+        y = Nx.tensor([0, 1, 8, 1], type: model_type)
+        model = BezierSpline.fit(x, y)
+        result = BezierSpline.predict(model, Nx.tensor([1, 2, 3, 5], type: target_type))
+
+        assert Nx.type(result) == Nx.type(model.coefficients)
+        assert_all_close(result, Nx.tensor([-0.45, 1.0, 5.1, 6.05]), atol: 1.0e-3)
+      end
+    end
   end
 end
