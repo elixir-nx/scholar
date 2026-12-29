@@ -154,7 +154,17 @@ defmodule Scholar.Special do
   converge, which happens with `a` and `b` above about `1.0e10` and `x`
   close to the mean.
   """
-  defn betainc(a, b, x) do
+  defn betainc(a, b, x), do: incomplete_beta(a, b, x, complement: false)
+
+  @doc """
+  Complement of the regularized incomplete beta function, `1 - I_x(a, b)`.
+
+  It is computed like `betainc/3`, without the cancellation of `1 - I_x(a, b)`
+  when `I_x(a, b)` is close to 1.
+  """
+  defn betaincc(a, b, x), do: incomplete_beta(a, b, x, complement: true)
+
+  defnp incomplete_beta(a, b, x, opts) do
     {a, b, x} = broadcast_floats({a, b, x})
     eps = Nx.Constants.epsilon(Nx.type(x))
 
@@ -198,7 +208,9 @@ defmodule Scholar.Special do
         (swapped_a * swapped_y)
 
     value = Nx.select(use_series, series_value, fraction_value)
-    result = Nx.select(complement_series or (not use_series and swap), 1 - value, value)
+    complemented = complement_series or (not use_series and swap)
+    complemented = if opts[:complement], do: not complemented, else: complemented
+    result = Nx.select(complemented, 1 - value, value)
 
     Nx.select(
       regular,
@@ -206,7 +218,7 @@ defmodule Scholar.Special do
       Nx.select(
         a > 0 and b > 0 and not (Nx.is_infinity(a) or Nx.is_infinity(b)) and
           (x == 0 or x == 1),
-        x,
+        if(opts[:complement], do: 1 - x, else: x),
         Nx.Constants.nan(Nx.type(x))
       )
     )

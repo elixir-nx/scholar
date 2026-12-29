@@ -283,4 +283,85 @@ defmodule Scholar.SpecialTest do
       assert_all_close(result, Nx.tensor([0.08894372317066562, 0.7489717355832856]))
     end
   end
+
+  describe "betaincc" do
+    defp betaincc_expected(type) do
+      Nx.tensor(
+        [
+          0.7048327646991335,
+          0.9477,
+          0.11426499999999995,
+          0.4752,
+          0.18609202141541176,
+          0.7,
+          0.00031043754736771473,
+          0.8709401553001778,
+          0.01793764310725728,
+          3.2927207850774925e-8
+        ],
+        type: type
+      )
+    end
+
+    test "matches scipy" do
+      a = Nx.tensor(betainc_a())
+      b = Nx.tensor(betainc_b())
+      x = Nx.tensor(betainc_x())
+      assert_all_close(Special.betaincc(a, b, x), betaincc_expected(:f32))
+    end
+
+    test "works with f64" do
+      a = Nx.tensor(betainc_a(), type: :f64)
+      b = Nx.tensor(betainc_b(), type: :f64)
+      x = Nx.tensor(betainc_x(), type: :f64)
+
+      assert_all_close(Special.betaincc(a, b, x), betaincc_expected(:f64),
+        atol: 1.0e-13,
+        rtol: 1.0e-13
+      )
+    end
+
+    test "keeps the precision of small results" do
+      a = Nx.tensor([2.0, 5.0, 400.0], type: :f64)
+      b = Nx.tensor([3.0, 100.0, 350.0], type: :f64)
+      x = Nx.tensor([0.999, 0.5, 0.63], type: :f64)
+
+      expected =
+        Nx.tensor([3.997000000000011e-9, 2.3595278339800308e-25, 3.2927207850774925e-8],
+          type: :f64
+        )
+
+      assert_all_close(Special.betaincc(a, b, x), expected, atol: 0.0, rtol: 1.0e-13)
+    end
+
+    test "matches scipy at the edges" do
+      assert Special.betaincc(2.0, 3.0, Nx.tensor([0.0, 1.0])) == Nx.tensor([1.0, 0.0])
+    end
+
+    test "returns NaN outside of the domain" do
+      a = Nx.tensor([0.0, 2.0, 2.0, 2.0, :infinity, 2.0])
+      b = Nx.tensor([3.0, -1.0, 3.0, 3.0, 3.0, 3.0])
+      x = Nx.tensor([0.5, 0.5, -0.1, 1.1, 0.5, :nan])
+
+      assert Nx.is_nan(Special.betaincc(a, b, x)) == Nx.tensor([1, 1, 1, 1, 1, 1], type: :u8)
+    end
+
+    test "broadcasts a, b and x" do
+      result = Special.betaincc(Nx.tensor([[1.0], [2.0]]), 3.0, Nx.tensor([0.2, 0.5]))
+      expected = Nx.tensor([[0.512, 0.125], [0.8192, 0.3125]])
+      assert_all_close(result, expected)
+    end
+
+    test "works with integers" do
+      assert_all_close(
+        Special.betaincc(2, 3, Nx.tensor([0.25, 0.5])),
+        Nx.tensor([0.73828125, 0.3125])
+      )
+    end
+
+    test "works with jit_apply" do
+      result = Nx.Defn.jit_apply(&Special.betaincc/3, [2.5, 1.5, Nx.tensor([0.3, 0.8])])
+      assert_all_close(result, Nx.tensor([0.9110562768293341, 0.2510282644167143]))
+    end
+  end
 end
