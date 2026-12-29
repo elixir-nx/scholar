@@ -22,6 +22,7 @@ defmodule Scholar.FeatureSelection.SelectPercentileTest do
       model = SelectPercentile.fit(x, y, score_function, percentile: 50)
 
       assert_all_close(model.scores, Nx.tensor([1.14285714, 4.5, 1.5, 1.0]))
+      assert_all_close(model.pvalues, Nx.tensor([0.56471812, 0.10539922, 0.47236655, 0.60653066]))
       assert model.indices == Nx.tensor([1, 2])
     end
 
@@ -68,6 +69,17 @@ defmodule Scholar.FeatureSelection.SelectPercentileTest do
                Nx.tensor([0, 1])
     end
 
+    test "gives NaN p-values when the score function returns only the scores" do
+      x = Nx.broadcast(0.0, {2, 3})
+      y = Nx.tensor([0, 1])
+      score_function = fn _x, _y -> Nx.tensor([1, 3, 2]) end
+
+      model = SelectPercentile.fit(x, y, score_function, percentile: 60)
+
+      assert Nx.is_nan(model.pvalues) == Nx.tensor([1, 1, 1], type: :u8)
+      assert model.indices == Nx.tensor([1, 2])
+    end
+
     test "treats NaN scores as the lowest" do
       x = Nx.broadcast(0.0, {2, 3})
       y = Nx.tensor([0, 1])
@@ -95,6 +107,7 @@ defmodule Scholar.FeatureSelection.SelectPercentileTest do
         Nx.Defn.jit_apply(&SelectPercentile.fit/4, [x, y, score_function, [percentile: 50]])
 
       assert_all_close(model.scores, Nx.tensor([1.14285714, 4.5, 1.5, 1.0]))
+      assert_all_close(model.pvalues, Nx.tensor([0.56471812, 0.10539922, 0.47236655, 0.60653066]))
       assert model.indices == Nx.tensor([1, 2])
     end
 
