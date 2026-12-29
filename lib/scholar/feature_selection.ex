@@ -200,7 +200,7 @@ defmodule Scholar.FeatureSelection do
 
   Returns a tuple `{scores, pvalues}` of tensors of shape `{num_features}`
   with the score of each feature and its p-value, from the F distribution
-  with 1 and `degrees_of_freedom` degrees of freedom. The p-values are not
+  with 1 and the degrees of freedom above. The p-values are not
   affected by `:force_finite`, except that NaN scores replaced by 0 get a
   p-value of 1.
 
