@@ -62,7 +62,7 @@ defmodule Scholar.Covariance.ShrunkCovarianceTest do
       atol: 1.0e-3
     )
 
-    assert_all_close(model.location, Nx.tensor(0), atol: 1.0e-3)
+    assert model.location == Nx.tensor([0.0, 0.0, 0.0])
   end
 
   test "fit test - :shrinkage" do
