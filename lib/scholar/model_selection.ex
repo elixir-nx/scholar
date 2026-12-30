@@ -6,6 +6,9 @@ defmodule Scholar.ModelSelection do
   @doc """
   Perform K-Fold split on the given data.
 
+  When the number of samples is not divisible by `k`, the first folds get one
+  more sample than the others.
+
   ## Examples
 
       iex> x = Nx.iota({7, 2})
@@ -13,30 +16,32 @@ defmodule Scholar.ModelSelection do
       [
         {Nx.tensor(
           [
-            [6, 7],
             [8, 9],
-            [10, 11]
+            [10, 11],
+            [12, 13]
           ]
         ),
         Nx.tensor(
           [
             [0, 1],
             [2, 3],
-            [4, 5]
+            [4, 5],
+            [6, 7]
           ]
         )},
         {Nx.tensor(
           [
             [0, 1],
             [2, 3],
-            [4, 5]
+            [4, 5],
+            [6, 7]
           ]
         ),
         Nx.tensor(
           [
-            [6, 7],
             [8, 9],
-            [10, 11]
+            [10, 11],
+            [12, 13]
           ]
         )}
       ]
@@ -45,8 +50,16 @@ defmodule Scholar.ModelSelection do
     Stream.resource(
       fn ->
         x = Nx.tensor(x)
-        fold_size = floor(Nx.axis_size(x, 0) / k)
-        slices = for i <- 0..(k - 1), do: (i * fold_size)..((i + 1) * fold_size - 1)
+        n = Nx.axis_size(x, 0)
+        {fold_size, extra} = {div(n, k), rem(n, k)}
+
+        # The first `extra` folds take one more sample, so that no sample is left out.
+        slices =
+          for i <- 0..(k - 1) do
+            first = i * fold_size + min(i, extra)
+            first..(first + fold_size + if(i < extra, do: 0, else: -1))
+          end
+
         {slices, 0, k}
       end,
       fn
@@ -101,8 +114,8 @@ defmodule Scholar.ModelSelection do
       #Nx.Tensor<
         f32[2][3]
         [
-          [1.57, 1.2149655, 0.005000002],
-          [1.1, 1.0735295, 0.050000012]
+          [0.9166667, 0.34506577, 0.725],
+          [0.8333333, 0.5223881, 0.65000004]
         ]
       >
   """
@@ -136,8 +149,8 @@ defmodule Scholar.ModelSelection do
       #Nx.Tensor<
         f32[2][3]
         [
-          [0.50103307, 1.1419668, 0.35123968],
-          [0.52272725, 1.0526316, 0.5909091]
+          [1.4084023, 0.37960225, 0.2959184],
+          [0.9545455, 0.5163934, 0.5]
         ]
       >
   """
