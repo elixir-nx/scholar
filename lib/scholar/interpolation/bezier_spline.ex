@@ -75,12 +75,12 @@ defmodule Scholar.Interpolation.BezierSpline do
   defn fit(x, y) do
     n =
       case Nx.shape(x) do
-        {x_len} when x_len > 2 ->
+        {x_len} when x_len >= 4 ->
           x_len - 1
 
         shape ->
           raise ArgumentError,
-                "expected x to be a tensor with shape {n}, where n > 2, got: #{inspect(shape)}"
+                "expected x to be a tensor with shape {n}, where n >= 4, got: #{inspect(shape)}"
       end
 
     case {Nx.shape(y), Nx.shape(x)} do
