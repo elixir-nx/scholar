@@ -57,7 +57,8 @@ defmodule Scholar.ModelSelection do
         slices =
           for i <- 0..(k - 1) do
             first = i * fold_size + min(i, extra)
-            first..(first + fold_size + if(i < extra, do: 0, else: -1))
+            size = fold_size + if(i < extra, do: 1, else: 0)
+            first..(first + size - 1)//1
           end
 
         {slices, 0, k}
