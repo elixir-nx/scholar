@@ -66,7 +66,7 @@ defmodule Scholar.Covariance.LedoitWolfTest do
 
     assert_all_close(model.shrinkage, Nx.tensor(1.0), atol: 1.0e-3)
 
-    assert_all_close(model.location, Nx.tensor([0, 0, 0]), atol: 1.0e-3)
+    assert model.location == Nx.tensor([0.0, 0.0, 0.0])
   end
 
   test "fit test 2" do

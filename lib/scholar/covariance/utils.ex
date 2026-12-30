@@ -1,6 +1,7 @@
 defmodule Scholar.Covariance.Utils do
   @moduledoc false
   import Nx.Defn
+  import Scholar.Shared
 
   defn center(x, assume_centered? \\ false) do
     x =
@@ -11,7 +12,7 @@ defmodule Scholar.Covariance.Utils do
 
     location =
       if assume_centered? do
-        0
+        Nx.broadcast(Nx.tensor(0, type: to_float_type(x)), {Nx.axis_size(x, 1)})
       else
         Nx.mean(x, axes: [0])
       end
