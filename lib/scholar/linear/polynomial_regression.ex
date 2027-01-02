@@ -97,8 +97,8 @@ defmodule Scholar.Linear.PolynomialRegression do
     opts = NimbleOptions.validate!(opts, @opts_schema)
     x_transform = transform(x, fit_intercept?: false, degree: opts[:degree])
 
-    linear_reg =
-      Scholar.Linear.LinearRegression.fit(x_transform, y, Keyword.take(opts, [:fit_intercept?]))
+    linear_opts = Keyword.take(opts, [:fit_intercept?, :sample_weights])
+    linear_reg = Scholar.Linear.LinearRegression.fit(x_transform, y, linear_opts)
 
     %__MODULE__{
       coefficients: linear_reg.coefficients,

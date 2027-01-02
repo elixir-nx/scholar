@@ -64,6 +64,19 @@ defmodule Scholar.Linear.PolynomialRegressionTest do
       assert_all_close(expected_coeff, actual_coeff, rtol: 1.0e-2, atol: 1.0e-2)
       assert_all_close(expected_intercept, actual_intercept, rtol: 1.0e-2, atol: 1.0e-2)
     end
+
+    test "a sample with weight 2 counts as two samples" do
+      x = Nx.tensor([[0.0], [1.0], [2.0], [3.0], [4.0]])
+      y = Nx.tensor([1.0, 2.0, 0.0, 3.0, 5.0])
+      weighted = PolynomialRegression.fit(x, y, sample_weights: [1, 1, 1, 2, 1])
+
+      x = Nx.tensor([[0.0], [1.0], [2.0], [3.0], [3.0], [4.0]])
+      y = Nx.tensor([1.0, 2.0, 0.0, 3.0, 3.0, 5.0])
+      repeated = PolynomialRegression.fit(x, y)
+
+      assert_all_close(weighted.coefficients, repeated.coefficients)
+      assert_all_close(weighted.intercept, repeated.intercept)
+    end
   end
 
   def a do
